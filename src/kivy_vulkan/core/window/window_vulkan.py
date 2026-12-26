@@ -468,8 +468,11 @@ class WindowVulkan(WindowBase):
             glReadPixels, GL_RGBA, GL_UNSIGNED_BYTE)
 
         fmt = filename.rsplit('.', 1)[-1].lower()
+        # The second argument by position: Kivy 2.3 names it is_bytesio,
+        # Kivy 3 is_bytesio_like, and not every loader has a default for it.
         loaders = [
-            loader for loader in ImageLoader.loaders if loader.can_save(fmt)]
+            loader for loader in ImageLoader.loaders
+            if loader.can_save(fmt, False)]
         if not loaders:
             Logger.error(
                 'Window: no image provider can save a .%s screenshot' % fmt)

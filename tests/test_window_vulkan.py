@@ -26,6 +26,7 @@ from kivy.base import EventLoop
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
+    from pathlib import Path
     from types import ModuleType
     from typing import Any, Literal
 
@@ -615,6 +616,29 @@ def test_native_handle_and_metrics(native: WindowVulkan) -> None:
         round(width * density), round(height * density))
     assert native._density == density
     assert native.get_system_theme() in ('light', 'dark', 'unknown')
+
+
+def test_native_screenshot_is_what_the_window_shows(
+        native: WindowVulkan, tmp_path: Path) -> None:
+    # Saved by the first loader that can: every loader Kivy has is asked.
+    from kivy.core.image import Image
+    from kivy.graphics import Color, Rectangle
+    instructions = [
+        Color(1, 0, 0, 1), Rectangle(pos=(0, 0), size=native.size)]
+    for instruction in instructions:
+        native.canvas.add(instruction)
+    try:
+        turn(native)
+        saved = native.screenshot(name=str(tmp_path / 'shot.png'))
+        assert saved == str(tmp_path / 'shot0001.png')
+        image = Image(saved, nocache=True, keep_data=True)
+        assert image.size == tuple(int(value) for value in native.size)
+        assert image.read_pixel(0, 0) == [1.0, 0.0, 0.0, 1.0]
+    finally:
+        for instruction in instructions:
+            native.canvas.remove(instruction)
+        native.canvas.ask_update()
+        turn(native)
 
 
 def test_native_cursor_names(native: WindowVulkan) -> None:
