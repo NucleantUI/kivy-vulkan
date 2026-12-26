@@ -11,8 +11,8 @@
 # * More than one window at once: the provider has nothing that ties it to a
 #   single one.
 #
-# Run with KIVY_WINDOW=vulkan KIVY_GL_BACKEND=vulkan. To keep the native
-# window off the screen: KCFG_GRAPHICS_WINDOW_STATE=hidden.
+# Run with `uv run pytest`: conftest.py imports kivy_vulkan first and keeps
+# the native window off the screen.
 from __future__ import annotations
 
 from contextlib import contextmanager

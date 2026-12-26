@@ -4,8 +4,6 @@ Vulkan window (:mod:`kivy_vulkan.core.window.window_vulkan`), for a Kivy built
 without SDL.
 
 It needs no window to be open.
-
-.. versionadded:: 3.0.0
 '''
 
 __all__ = ('ClipboardVulkan',)

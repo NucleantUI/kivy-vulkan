@@ -28,7 +28,6 @@ __all__ = ('_WindowVulkanStorage', 'frame_sync_active', 'wait_frame',
 from typing import Literal, Protocol
 
 from kivy.core.window import Keyboard
-from kivy.core.window.window_info import WindowInfoiOS, WindowInfomacOS
 
 _EventValue = int | float | str | bytes | None
 _Event = tuple[str, *tuple[_EventValue, ...]]
@@ -55,7 +54,8 @@ def wait_frame(timeout: float) -> tuple[float, float] | None:
     from one refresh to the next. ``None`` when no refresh came within
     `timeout` seconds (the display sleeps), or no window follows a display.
 
-    It is what :attr:`kivy.clock.ClockBaseBehavior.frame_source` waits on.
+    It is what :attr:`kivy_vulkan.clock.DisplayClockBehavior.frame_source`
+    waits on.
     A refresh that comes while the system holds the event loop (a window
     being dragged to a new size) is given to the window's event filter as
     ``'displayframe'`` instead, and to the call made from there.
@@ -188,7 +188,7 @@ class _WindowVulkanStorage:
 
     def get_window_opacity(self) -> float: ...
 
-    def get_window_info(self) -> WindowInfomacOS | WindowInfoiOS | None: ...
+    def get_window_info(self) -> None: ...
 
     def get_native_handle(self) -> int | None: ...
 

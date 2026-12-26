@@ -6,15 +6,15 @@
 # default shader, drawing into an offscreen surface and reading the pixels
 # back.
 #
-# They need a build with ``USE_VULKAN`` and a Vulkan device, and they need the
-# process to use this backend, as only one GL backend can be loaded::
+# They need a Vulkan device::
 #
-#     KIVY_GL_BACKEND=vulkan pytest kivy/tests/test_vulkan_gl.py
+#     uv run pytest tests/test_vulkan_gl.py
 #
 # Where there is no GPU the device is SwiftShader, Vulkan on the CPU
-# (``tools/build_vulkan_dependencies.py --only swiftshader`` builds it)::
+# (``uv run tools/build_vulkan_dependencies.py --only swiftshader`` builds
+# it)::
 #
-#     KIVY_GL_BACKEND=vulkan KIVY_VULKAN_DRIVER=swiftshader pytest kivy/tests
+#     KIVY_VULKAN_DRIVER=swiftshader uv run pytest
 
 from __future__ import annotations
 

@@ -52,8 +52,6 @@ modifier bits are SDL's numbers, which Kivy's key maps are written in)::
 Positions are in window coordinates (points, not pixels) with the origin at
 the top left; finger positions are 0-1 with the same origin. Text-editing
 offsets count characters.
-
-.. versionadded:: 3.0.0
 '''
 
 __all__ = ('WindowVulkan',)
@@ -68,7 +66,6 @@ from kivy.base import EventLoop
 from kivy.clock import Clock
 from kivy.config import Config
 from kivy.core.window import Keyboard, WindowBase
-from kivy.core.window.window_info import WindowInfoiOS, WindowInfomacOS
 from kivy.event import EventDispatcher
 from kivy_vulkan.graphics.vulkan_backend.vulkan_context import VulkanSurface
 from kivy.input.motionevent import MotionEvent
@@ -160,11 +157,29 @@ class VulkanMotionEventProvider(MotionEventProvider):
 class WindowVulkan(WindowBase):
     gl_backends_allowed: list[str]
     managed_textinput: bool
+
+    native_handle: int | None
+    '''The address of what the window gives the display (a ``CAMetalLayer``
+    on Apple's platforms). Kivy 3's ``WindowBase`` has this property; on
+    Kivy 2.3 it is the window's own.
+    '''
+
     def __new__(cls, **kwargs: Any) -> Self: ...
 
     def __init__(self, **kwargs: Any) -> None: ...
 
     def create_window(self, *largs: float) -> None: ...
+
+    def get_gl_backend_name(self) -> str:
+        '''``'vulkan'``, whatever ``KIVY_GL_BACKEND`` says: this window has
+        no other.
+        '''
+
+    def initialize_gl(self) -> None:
+        '''Point Kivy's GL function table at the functions of
+        :mod:`kivy_vulkan.graphics.cgl_vulkan`, in place of the OpenGL
+        library Kivy would load. Called by Kivy when the window is made.
+        '''
 
     def close(self) -> None: ...
 
@@ -196,7 +211,8 @@ class WindowVulkan(WindowBase):
 
     def set_system_cursor(self, cursor_name: str) -> bool: ...
 
-    def get_window_info(self) -> WindowInfomacOS | WindowInfoiOS | None: ...
+    def get_window_info(self) -> None:
+        '''``None``: the window is neither X11's, Wayland's nor Windows'.'''
 
     def grab_mouse(self) -> None: ...
 

@@ -10,8 +10,6 @@ creates the instance and the device on it, once per process. A
 :class:`VulkanSurface` is what OpenGL calls framebuffer 0: made on a window's
 native handle (its ``CAMetalLayer`` on macOS and iOS) it presents to that
 window, made without one it is an offscreen surface (what the tests use).
-
-.. versionadded:: 3.0.0
 '''
 
 __all__ = ('init', 'shutdown', 'device_name', 'VulkanSurface')

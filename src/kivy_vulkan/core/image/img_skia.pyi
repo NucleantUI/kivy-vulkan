@@ -31,7 +31,10 @@ class ImageLoaderSkia(ImageLoaderBase):
     def can_load_memory() -> bool: ...
 
     @staticmethod
-    def can_save(fmt: str, is_bytesio_like: bool = False) -> bool: ...
+    def can_save(fmt: str, is_bytesio: bool = False,
+                 is_bytesio_like: bool = False) -> bool:
+        """Kivy 2.3 names the second argument `is_bytesio`, Kivy 3
+        `is_bytesio_like`. A stream is written to as a file is."""
 
     @staticmethod
     def save(
@@ -48,7 +51,14 @@ class ImageLoaderSkia(ImageLoaderBase):
 
     def load(self, filename: str | BinaryIO) -> list[ImageData]:
         """Reads the image's size. Its pixels are not decoded here: the
-        ImageData holds the encoded image, and makes the texture Skia draws
-        it into when :class:`~kivy.core.image.ImageLoaderBase` asks for one
-        (also for each frame of a zip sequence). With ``keep_data`` the
-        ImageData holds decoded pixels as any other loader's."""
+        ImageData holds the encoded image, which :meth:`populate` has Skia
+        draw into the texture. With ``keep_data`` the ImageData holds
+        decoded pixels as any other loader's.
+
+        A stream is left where it was found, for the loader Kivy asks next
+        when this one refuses the image."""
+
+    def populate(self) -> None:
+        """Makes the textures, as ``ImageLoaderBase.populate()`` does: of
+        the encoded image for an ImageData of :meth:`load`, of the pixels
+        for any other (in a zip sequence, a frame another loader read)."""

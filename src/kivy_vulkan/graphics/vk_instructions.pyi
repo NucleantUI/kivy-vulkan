@@ -63,8 +63,6 @@ A :class:`VkRenderContext` is such a canvas with a shader, and
 Everything here is Vulkan's way round: clip space's y = -1 is the top of the
 picture, its depth runs from 0 to 1, and the first row of an image is its top
 row.
-
-.. versionadded:: 3.0.0
 '''
 
 import struct

@@ -1,3 +1,5 @@
+# Docstrings: __init__.pyi.
+
 from __future__ import annotations
 
 __all__ = ('install', )
