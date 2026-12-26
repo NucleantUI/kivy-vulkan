@@ -11,6 +11,9 @@
 # ``tools/build_vulkan_dependencies.py`` and
 # ``tools/build_skia_dependencies.py`` put it.
 #
+# A wheel holds the Vulkan driver beside the extension that opens it, and
+# names no folder of the machine it was built on.
+#
 # What differs between platforms is in the ``PLATFORMS`` table and nowhere
 # else. A platform without a row is not built yet: it needs this row, its
 # file of ``vkgl/src`` (see vkgl_platform.h), its file that implements
@@ -20,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +39,9 @@ ROOT: Path = Path(__file__).resolve().parent
 
 #: The package, from this file's folder: setuptools takes no absolute path.
 PACKAGE: str = 'src/kivy_vulkan'
+
+#: The extension that holds the Vulkan layer, and opens the Vulkan driver.
+VULKAN_CONTEXT: str = 'kivy_vulkan.graphics.vulkan_backend.vulkan_context'
 
 #: The files of ``vkgl/src`` every platform compiles.
 VKGL_SOURCES: tuple[str, ...] = (
@@ -56,9 +63,14 @@ class Platform:
     #: The files of that folder that have to be there.
     vkgl_needed: tuple[str, ...]
     #: The link argument that says where the drivers are looked for; ``{}``
-    #: is the dependencies' lib folder. No Vulkan library is linked: the
-    #: driver is opened when Kivy starts.
+    #: is that folder. No Vulkan library is linked: the driver is opened
+    #: when Kivy starts. Built in the source tree (``uv sync``), the folder
+    #: is the dependencies' lib folder, which has every driver. In a wheel
+    #: it is ``vkgl_beside``, the extension's own folder, and the wheel
+    #: takes the drivers of ``vkgl_shipped`` along in it.
     vkgl_rpath: str | None
+    vkgl_beside: str
+    vkgl_shipped: tuple[str, ...]
     #: The file that implements ``_window_vulkan_implem.h``, in
     #: ``core/window``, and what it is compiled and linked with.
     window_source: str
@@ -79,6 +91,8 @@ PLATFORMS: dict[str, Platform] = {
         vkgl_static_libraries=('libshaderc_combined.a',),
         vkgl_needed=('libMoltenVK.dylib', 'libshaderc_combined.a'),
         vkgl_rpath='-Wl,-rpath,{}',
+        vkgl_beside='@loader_path',
+        vkgl_shipped=('libMoltenVK.dylib',),
         window_source='_window_vulkan_macos.m',
         window_compile_args=('-fobjc-arc',),
         window_link_args=(
@@ -185,7 +199,7 @@ def extensions() -> list[Extension]:
         # others reach it through the cdef functions vulkan_context.pxd
         # declares.
         Extension(
-            'kivy_vulkan.graphics.vulkan_backend.vulkan_context',
+            VULKAN_CONTEXT,
             ['{}/graphics/vulkan_backend/vulkan_context.pyx'.format(PACKAGE)]
             + ['{}/vkgl/src/{}'.format(PACKAGE, name)
                for name in VKGL_SOURCES + (platform.vkgl_source,)],
@@ -197,9 +211,8 @@ def extensions() -> list[Extension]:
                 str(vulkan_lib / name)
                 for name in platform.vkgl_static_libraries],
             extra_compile_args=['-std=c++17'],
-            extra_link_args=[
-                platform.vkgl_rpath.format(vulkan_lib)
-            ] if platform.vkgl_rpath else [],
+            # Where its driver is looked for: BuildExtSideBySide adds it.
+            extra_link_args=[],
         ),
         # Kivy's GL function table, pointed at the functions above. It has
         # Kivy's GL types and links no OpenGL.
@@ -286,7 +299,24 @@ class BuildExtSideBySide(build_ext):
                     for built in objects]
 
         self.compiler.compile = side_by_side
+
+        platform = PLATFORMS[sys.platform]
+        _, vulkan_lib = dependencies(
+            'KIVY_VULKAN_INCLUDE_DIR', 'KIVY_VULKAN_LIB_DIR')
+        # `uv sync` builds for the source tree without --inplace: setuptools
+        # says so with editable_mode.
+        in_tree = bool(self.inplace or self.editable_mode)
+        if platform.vkgl_rpath:
+            drivers = str(vulkan_lib) if in_tree else platform.vkgl_beside
+            for extension in self.extensions:
+                if extension.name == VULKAN_CONTEXT:
+                    extension.extra_link_args.append(
+                        platform.vkgl_rpath.format(drivers))
         super().build_extensions()
+        if not in_tree:
+            beside = Path(self.get_ext_fullpath(VULKAN_CONTEXT)).parent
+            for name in platform.vkgl_shipped:
+                shutil.copy2(vulkan_lib / name, beside / name)
 
 
 setup(ext_modules=cythonized(), cmdclass={'build_ext': BuildExtSideBySide})

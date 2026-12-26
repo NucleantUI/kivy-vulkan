@@ -21,11 +21,17 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+# vkgl is C++ and no package.
+namespaces = false
 
-# The stubs hold the documentation; the .pxd files are what another extension
-# cimports.
+# The stubs hold the documentation; the .pxd files, and the headers they
+# name, are what another extension cimports. The sources of the extensions
+# stay out of a wheel.
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.package-data]
-kivy_vulkan = ["**/*.pyi", "**/*.pxd"]
+kivy_vulkan = ["**/*.pyi", "**/*.pxd", "vkgl/include/*.h"]
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -59,6 +65,8 @@ cache-keys = [
     { file = "src/kivy_vulkan/core/window/_window_vulkan_implem.h" },
     { file = "src/kivy_vulkan/core/window/_window_vulkan_*.m" },
     { env = "KIVY_DEPS_ROOT" },
+    # Another build of Kivy: its declarations are what these are built on.
+    { file = "wheelhouse/*.whl" },
 ]
 
 [tool.pytest.ini_options]

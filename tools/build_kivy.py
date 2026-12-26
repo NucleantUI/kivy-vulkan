@@ -160,6 +160,7 @@ def patch(patches: Path, source: Path) -> None:
 
 def build(
         source: Path, wheelhouse: Path, platform: Platform, python: str,
+        home: Path,
 ) -> None:
     uv = shutil.which('uv')
     if uv is None:
@@ -169,6 +170,10 @@ def build(
         env.setdefault(name, value)
     # The environment uv runs this script in is not the one to build in.
     env.pop('VIRTUAL_ENV', None)
+    # Kivy's setup.py imports Kivy, which writes a log of the whole build
+    # into the user's own Kivy folder and drops the oldest logs there.
+    env.setdefault('KIVY_HOME', str(home))
+    env.setdefault('KIVY_NO_FILELOG', '1')
     wheelhouse.mkdir(parents=True, exist_ok=True)
     run([
         uv, 'build', '--wheel', '--python', python,
@@ -225,9 +230,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     archive = fetch(args.version, args.work.resolve() / 'download')
     source = unpack(archive, args.work.resolve())
     patch(patches.resolve(), source)
-    build(source, args.wheelhouse.resolve(), platform, args.python)
-    log('done. The wheel is in {}. Next: uv sync'.format(
-        args.wheelhouse.resolve()))
+    build(
+        source, args.wheelhouse.resolve(), platform, args.python,
+        args.work.resolve() / 'home')
+    # uv takes a wheel of the same version for the one it has installed.
+    log('done. The wheel is in {}. Next: uv sync --reinstall-package '
+        'kivy'.format(args.wheelhouse.resolve()))
     return 0
 
 
