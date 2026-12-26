@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     from types import ModuleType
     from typing import Any, Literal
 
-    from kivy.clock import ClockBase
+    from kivy_vulkan.clock import ClockDisplay
     from kivy_vulkan.core.window._window_vulkan import _WindowVulkanStorage
     from kivy_vulkan.core.window.window_vulkan import WindowVulkan
     from kivy.input.motionevent import MotionEvent
@@ -707,11 +707,12 @@ def display(native: WindowVulkan) -> Iterator[ModuleType]:
     _window_vulkan.wait_frame(0)
 
 
-def display_clock() -> ClockBase:
+def display_clock() -> ClockDisplay:
     # A clock of the default kind on the display of the windows, whichever
     # kind the application's own is (KIVY_CLOCK).
-    from kivy.clock import Clock, ClockBase
-    clock = ClockBase()
+    from kivy.clock import Clock
+    from kivy_vulkan.clock import ClockDisplay
+    clock = ClockDisplay()
     clock.frame_source = Clock.frame_source
     return clock
 

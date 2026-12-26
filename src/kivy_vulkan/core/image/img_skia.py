@@ -81,7 +81,14 @@ class ImageLoaderSkia(ImageLoaderBase):
         if self._inline:
             if callable(getattr(filename, 'seek', None)):
                 filename.seek(0)
-            data = filename.read()
+                data = filename.read()
+                # Left as it was found: Kivy hands the same stream to its
+                # next loader when this one refuses the image, and the one
+                # of Kivy 2.3 for ImageIO dies on a stream that is at its
+                # end.
+                filename.seek(0)
+            else:
+                data = filename.read()
             source = None
         else:
             with open(filename, 'rb') as fd:

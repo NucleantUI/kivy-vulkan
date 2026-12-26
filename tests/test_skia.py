@@ -422,42 +422,43 @@ def test_each_frame_of_a_zip_sequence_is_drawn(tmp_path: Path) -> None:
     assert bytes(textures[1].pixels) == SECOND
 
 
-def test_a_corrupt_frame_read_ahead_shows_the_frame_before_it(
+def test_a_frame_that_is_no_image_is_left_to_the_next_loader() -> None:
+    # Kivy hands the stream this loader refused to its next loader, which
+    # has to find it as it was: the one of Kivy 2.3 for ImageIO dies on a
+    # stream that is at its end.
+    from kivy_vulkan.core.image.img_skia import ImageLoaderSkia
+    stream = io.BytesIO(b'not a png')
+    with pytest.raises(Exception, match='Unable to load image'):
+        ImageLoaderSkia('1.png', ext='png', rawdata=stream, inline=True)
+    assert stream.read() == b'not a png'
+
+
+def test_a_zip_sequence_goes_on_past_a_frame_that_is_no_image(
         tmp_path: Path) -> None:
-    # Read ahead (as the Loader does), a frame that cannot be decoded gets
-    # a copy of the frame before it; letting go of that frame's data once
-    # its texture is made must not leave the copy without an image.
+    # Kivy 2.3 leaves out the frame no loader reads.
     from kivy.core.image import ImageLoader
     path = zip_of(tmp_path, [
         ('0.png', png(4, 2, PICTURE)), ('1.png', b'not a png'),
         ('2.png', png(4, 2, SECOND))])
-    image = ImageLoader.load(path, nocache=True, keep_data=False, _lazy=False)
-    assert image._data[1] is not image._data[0]
+    image = ImageLoader.load(path, nocache=True, keep_data=False)
     textures = image.textures
     assert [bytes(texture.pixels) for texture in textures] == [
-        PICTURE, PICTURE, SECOND]
-    assert textures[1] is not textures[0]
+        PICTURE, SECOND]
     assert all(data.source_image is None for data in image._data)
 
 
-def test_a_loader_of_another_kind_makes_the_texture_of_a_skia_frame() -> None:
-    # A sequence whose first frame another loader read still gets the
-    # frames Skia reads.
-    from kivy.core.image import ImageData, ImageLoaderBase
-
-    class Other(ImageLoaderBase):
-        def load(self, filename: str) -> list[ImageData]:
-            return [ImageData(4, 2, 'rgba', PICTURE)]
-
-    frame = core_image(png(4, 2, SECOND)).image._data[0]
-    assert frame.data is None
-
-    def the_frame() -> ImageData:
-        return frame
-
-    texture = Other('sequence.other', nocache=True)._get_texture(
-        1, the_frame)
-    assert bytes(texture.pixels) == SECOND
+def test_the_loader_makes_the_texture_of_a_frame_of_another_loader() -> None:
+    # In a sequence, the loader of the last frame makes every texture: of
+    # the frames it holds no pixels of, and of those another loader read.
+    from kivy.core.image import ImageData
+    from kivy_vulkan.core.image.img_skia import ImageLoaderSkia
+    loader = ImageLoaderSkia(
+        'sequence.png', ext='png', rawdata=io.BytesIO(png(4, 2, SECOND)),
+        inline=True, nocache=True)
+    assert loader._data[0].data is None
+    loader._data.append(ImageData(4, 2, 'rgba', PICTURE))
+    assert [bytes(texture.pixels) for texture in loader.textures] == [
+        SECOND, PICTURE]
 
 
 @pytest.mark.parametrize('fmt', ['jpg', 'webp'])

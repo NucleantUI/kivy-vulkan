@@ -16,6 +16,7 @@ from kivy.event import EventDispatcher
 from kivy.input.motionevent import MotionEvent
 from kivy.input.provider import MotionEventProvider
 from kivy.logger import Logger
+from kivy.properties import AliasProperty
 from kivy.resources import resource_find
 from kivy.utils import platform
 
@@ -521,6 +522,12 @@ class WindowVulkan(WindowBase):
 
     def _get_window_native_handle(self) -> int | None:
         return self._win.get_native_handle()
+
+    if not hasattr(WindowBase, 'native_handle'):
+        # Kivy 3's WindowBase has this property, and asks the method above
+        # for its value. Kivy 2.3's has none.
+        native_handle: AliasProperty = AliasProperty(
+            _get_window_native_handle, None)
 
     def get_window_info(self) -> None:
         return self._win.get_window_info()
