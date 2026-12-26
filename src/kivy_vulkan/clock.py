@@ -4,7 +4,8 @@ __all__ = (
     'FrameSource', 'DisplayClockBehavior', 'DisplayClockInterruptBehavior',
     'DisplayClockInterruptFreeBehavior', 'ClockDisplay',
     'ClockDisplayInterrupt', 'ClockDisplayFreeInterruptAll',
-    'ClockDisplayFreeInterruptOnly', 'install')
+    'ClockDisplayFreeInterruptOnly', 'DISPLAY_CLOCKS', 'pace_by_display',
+    'install')
 
 from typing import TYPE_CHECKING, Protocol
 
@@ -308,10 +309,8 @@ DISPLAY_CLOCKS: dict[type, type] = {
 }
 
 
-def install() -> None:
-    from kivy import context
-    clock = context.get_current_context().get('Clock')
-    if clock is None or isinstance(clock, DisplayClockBehavior):
+def pace_by_display(clock: object) -> None:
+    if isinstance(clock, DisplayClockBehavior):
         return
     display = DISPLAY_CLOCKS.get(type(clock))
     if display is None:
@@ -323,5 +322,13 @@ def install() -> None:
     # The clock stays the object it is, with every event that is scheduled
     # on it: it is given a class of ours, which is a subclass of its own.
     clock.__class__ = display
+
+
+def install() -> None:
+    from kivy import context
+    clock = context.get_current_context().get('Clock')
+    if clock is None:
+        return
+    pace_by_display(clock)
     # A context made later (kivy.uix.sandbox) makes its clock of this.
-    context._contexts['Clock']['cls'] = display
+    context._contexts['Clock']['cls'] = type(clock)

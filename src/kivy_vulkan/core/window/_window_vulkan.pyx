@@ -570,6 +570,12 @@ cdef class _WindowVulkanStorage:
         cdef kvw_metrics metrics = self._metrics()
         return metrics.pixel_width, metrics.pixel_height
 
+    def _get_gl_size(self):
+        # Kivy 2.3's WindowBase asks the window's storage for this by name,
+        # when the pixels are not the points: the size of what is drawn
+        # into.
+        return self.window_pixel_size
+
     def get_window_pixel_density(self):
         return self._metrics().density
 
