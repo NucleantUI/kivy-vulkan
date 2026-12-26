@@ -28,13 +28,11 @@ where = ["src"]
 kivy_vulkan = ["**/*.pyi", "**/*.pxd"]
 
 [dependency-groups]
-dev = [
-    "pytest>=8",
-    "py-patcher @ git+https://github.com/Py-Swift/PyPatcher@init_upload",
-]
+dev = ["pytest>=8"]
 
 # Kivy comes from ./wheelhouse and from nowhere else: PyPI has a Kivy of the
 # same version, without what kivy-vulkan registers itself with.
+# `uv run tools/build_kivy.py` builds it there.
 [[tool.uv.index]]
 name = "wheelhouse"
 url = "./wheelhouse"
@@ -44,6 +42,24 @@ explicit = true
 [tool.uv.sources]
 kivy = { index = "wheelhouse" }
 
+# What `uv sync` and `uv run` compile the extensions again for: the files
+# written by hand. What the build writes beside them is left out, or every
+# build would ask for the next one.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "src/**/*.pyx" },
+    { file = "src/**/*.pxd" },
+    { file = "src/kivy_vulkan/vkgl/include/*.h" },
+    { file = "src/kivy_vulkan/vkgl/src/vkgl_*.cpp" },
+    { file = "src/kivy_vulkan/vkgl/src/vkgl_[!g]*.h" },
+    { file = "src/kivy_vulkan/vkgl/generate_gl_protos.py" },
+    { file = "src/kivy_vulkan/skia/skia_implem.*" },
+    { file = "src/kivy_vulkan/core/window/_window_vulkan_implem.h" },
+    { file = "src/kivy_vulkan/core/window/_window_vulkan_*.m" },
+    { env = "KIVY_DEPS_ROOT" },
+]
+
 [tool.pytest.ini_options]
-pythonpath = ["src"]
 testpaths = ["tests"]

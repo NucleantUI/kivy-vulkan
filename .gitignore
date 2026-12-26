@@ -236,3 +236,5 @@ src/kivy_vulkan/graphics/vk_instructions.c
 src/kivy_vulkan/graphics/vulkan_backend/vulkan_context.cpp
 src/kivy_vulkan/skia/_skia.cpp
 src/kivy_vulkan/vkgl/src/vkgl_gl_protos.h
+# uv's lock names the Kivy wheel of this machine, by this machine's path.
+uv.lock

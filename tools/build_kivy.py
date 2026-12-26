@@ -13,9 +13,9 @@
 # (https://github.com/Py-Swift/PyPatcher) and builds the wheel into
 # ``wheelhouse``::
 #
-#     python tools/build_kivy.py
-#     python tools/build_kivy.py --version 2.3.2 --wheelhouse wheelhouse
-#     python tools/build_kivy.py --list
+#     uv run tools/build_kivy.py
+#     uv run tools/build_kivy.py --version 2.3.2 --wheelhouse wheelhouse
+#     uv run tools/build_kivy.py --list
 #
 # One script for every platform; what differs between them is in the
 # ``PLATFORMS`` table below and nowhere else.
@@ -26,8 +26,16 @@
 # An option of Kivy's ``setup.py`` that is set in the environment
 # (``USE_SDL2=1``, ...) is kept as it is set.
 #
-# Needs PyPatcher in the Python that runs this script, and either pip in it
-# or ``uv`` on the path.
+# Run by uv, PyPatcher comes with the script (the block below), and the
+# wheel is built by ``uv build`` for the Python the script runs on, which is
+# the one ``.python-version`` names: the one ``uv sync`` installs it for.
+
+# /// script
+# requires-python = ">=3.11"
+# dependencies = [
+#     "py-patcher @ git+https://github.com/Py-Swift/PyPatcher@init_upload",
+# ]
+# ///
 
 from __future__ import annotations
 
@@ -56,8 +64,9 @@ KIVY_VERSION: str = '2.3.2'
 #: Where PyPI says what a release of Kivy is made of.
 PYPI_RELEASE: str = 'https://pypi.org/pypi/kivy/{}/json'
 
-#: How PyPatcher is installed, for the message when it is not there.
-PYPATCHER: str = 'git+https://github.com/Py-Swift/PyPatcher@init_upload'
+#: The Python the wheel is built for when ``--python`` names no other: the
+#: one that runs this script.
+PYTHON: str = '{}.{}'.format(*sys.version_info[:2])
 
 #: The options of Kivy's setup.py every platform is built with: no SDL, and
 #: nothing that would be built on one machine and not on the next.
@@ -141,31 +150,29 @@ def unpack(archive: Path, work: Path) -> Path:
 def patch(patches: Path, source: Path) -> None:
     if importlib.util.find_spec('py_patcher') is None:
         raise SystemExit(
-            'PyPatcher is not installed in {}. Install it with:\n'
-            '    pip install {}'.format(sys.executable, PYPATCHER))
+            'PyPatcher is not there in {}. Run this script with uv, which '
+            'brings it:\n    uv run tools/build_kivy.py'.format(
+                sys.executable))
     run([
         sys.executable, '-m', 'py_patcher', str(patches), str(source),
         '--in-place'])
 
 
-def build(source: Path, wheelhouse: Path, platform: Platform) -> None:
+def build(
+        source: Path, wheelhouse: Path, platform: Platform, python: str,
+) -> None:
+    uv = shutil.which('uv')
+    if uv is None:
+        raise SystemExit('uv is not on the path: it builds the wheel')
     env = dict(os.environ)
     for name, value in {**OPTIONS, **platform.options}.items():
         env.setdefault(name, value)
+    # The environment uv runs this script in is not the one to build in.
+    env.pop('VIRTUAL_ENV', None)
     wheelhouse.mkdir(parents=True, exist_ok=True)
-    if importlib.util.find_spec('pip') is not None:
-        command = [
-            sys.executable, '-m', 'pip', 'wheel', str(source), '--no-deps',
-            '--wheel-dir', str(wheelhouse)]
-    elif shutil.which('uv'):
-        command = [
-            'uv', 'build', '--wheel', '--python', sys.executable,
-            '--out-dir', str(wheelhouse), str(source)]
-    else:
-        raise SystemExit(
-            'neither pip (in {}) nor uv is there to build the wheel'.format(
-                sys.executable))
-    run(command, env)
+    run([
+        uv, 'build', '--wheel', '--python', python,
+        '--out-dir', str(wheelhouse), str(source)], env)
 
 
 def print_platforms() -> None:
@@ -189,6 +196,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         '--wheelhouse', type=Path, default=ROOT / 'wheelhouse',
         help='where the wheel is put (default: wheelhouse)')
+    parser.add_argument(
+        '--python', default=PYTHON,
+        help='the Python the wheel is built for (default: the one that '
+             'runs this script, {})'.format(PYTHON))
     parser.add_argument(
         '--work', type=Path, default=ROOT / 'build' / 'kivy',
         help='where the source is kept and patched (default: build/kivy)')
@@ -214,8 +225,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     archive = fetch(args.version, args.work.resolve() / 'download')
     source = unpack(archive, args.work.resolve())
     patch(patches.resolve(), source)
-    build(source, args.wheelhouse.resolve(), platform)
-    log('done. The wheel is in {}'.format(args.wheelhouse.resolve()))
+    build(source, args.wheelhouse.resolve(), platform, args.python)
+    log('done. The wheel is in {}. Next: uv sync'.format(
+        args.wheelhouse.resolve()))
     return 0
 
 

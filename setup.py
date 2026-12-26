@@ -22,11 +22,14 @@ import importlib.util
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from Cython.Build import cythonize
 from setuptools import Extension, setup
+from setuptools.command.build_ext import build_ext
 
 ROOT: Path = Path(__file__).resolve().parent
 
@@ -102,7 +105,7 @@ def kivy_folder() -> Path:
     if spec is None or not spec.submodule_search_locations:
         raise SystemExit(
             'kivy-vulkan is built against an installed Kivy, and none is '
-            'installed here. Build it with tools/build_kivy.py.')
+            'installed here. Build its wheel: uv run tools/build_kivy.py')
     return Path(spec.submodule_search_locations[0])
 
 
@@ -129,9 +132,9 @@ def need(files: list[Path], script: str) -> None:
     missing = [str(path) for path in files if not path.exists()]
     if missing:
         raise SystemExit(
-            'kivy-vulkan: not found:\n    {}\nRun tools/{} (it fills '
-            'kivy-dependencies/dist), or set KIVY_DEPS_ROOT to where it '
-            'was run.'.format('\n    '.join(missing), script))
+            'kivy-vulkan: not found:\n    {}\nRun: uv run tools/{}\n(it '
+            'fills kivy-dependencies/dist), or set KIVY_DEPS_ROOT to where '
+            'it was run.'.format('\n    '.join(missing), script))
 
 
 def generate_gl_protos(kivy: Path) -> None:
@@ -255,4 +258,35 @@ def cythonized() -> list[Extension]:
         })
 
 
-setup(ext_modules=cythonized())
+class BuildExtSideBySide(build_ext):
+    # setuptools compiles the files of an extension one after the other, and
+    # the build `uv sync` asks for keeps no object file: every change
+    # compiles all of them. Here each file is a job of its own, and so is
+    # each extension.
+
+    def finalize_options(self) -> None:
+        super().finalize_options()
+        if self.parallel is None:
+            self.parallel = os.cpu_count() or 1
+
+    def build_extensions(self) -> None:
+        compile_files = self.compiler.compile
+
+        def side_by_side(
+                sources: list[str], *args: Any, **kwargs: Any) -> list[str]:
+            def compile_one(source: str) -> list[str]:
+                return compile_files([source], *args, **kwargs)
+
+            if len(sources) < 2:
+                return compile_files(sources, *args, **kwargs)
+            with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
+                # In the order of the sources, as compile() gives them.
+                return [
+                    built for objects in pool.map(compile_one, sources)
+                    for built in objects]
+
+        self.compiler.compile = side_by_side
+        super().build_extensions()
+
+
+setup(ext_modules=cythonized(), cmdclass={'build_ext': BuildExtSideBySide})

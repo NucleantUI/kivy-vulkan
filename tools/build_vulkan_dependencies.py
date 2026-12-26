@@ -2,7 +2,7 @@
 # Vulkan backend dependencies
 # ===========================
 #
-# Fills ``$KIVY_DEPS_ROOT/dist`` with what the Vulkan backend (``USE_VULKAN``)
+# Fills ``$KIVY_DEPS_ROOT/dist`` with what the Vulkan layer of kivy-vulkan
 # is built against: the Vulkan and shaderc headers, a Vulkan library and
 # shaderc. One script for every platform; what differs between them is in the
 # ``PLATFORMS`` table below and nowhere else.
@@ -28,16 +28,16 @@
 #
 # ::
 #
-#     python tools/build_vulkan_dependencies.py
-#     python tools/build_vulkan_dependencies.py --only shaderc --arch x86_64
-#     python tools/build_vulkan_dependencies.py --only swiftshader
-#     python tools/build_vulkan_dependencies.py --platform ios
-#     python tools/build_vulkan_dependencies.py --platform android \
+#     uv run tools/build_vulkan_dependencies.py
+#     uv run tools/build_vulkan_dependencies.py --only shaderc --arch x86_64
+#     uv run tools/build_vulkan_dependencies.py --only swiftshader
+#     uv run tools/build_vulkan_dependencies.py --platform ios
+#     uv run tools/build_vulkan_dependencies.py --platform android \
 #         --arch arm64-v8a
-#     python tools/build_vulkan_dependencies.py --nucleant release
-#     python tools/build_vulkan_dependencies.py --list
+#     uv run tools/build_vulkan_dependencies.py --nucleant release
+#     uv run tools/build_vulkan_dependencies.py --list
 #
-# ``KIVY_DEPS_ROOT`` (default ``./kivy-dependencies`` in the Kivy checkout) is
+# ``KIVY_DEPS_ROOT`` (default ``./kivy-dependencies`` beside ``tools``) is
 # read from the environment when ``--deps-root`` is not given.
 #
 # SwiftShader, Vulkan on the CPU, is what Kivy draws with where there is no
@@ -47,7 +47,7 @@
 #
 # To add a platform or an architecture: add its row to ``PLATFORMS`` (and,
 # for the shortcut, its archives to ``NUCLEANT_ARCHIVES``). ``setup.py``
-# (``determine_vulkan_flags``) reads the same layout.
+# reads the same layout.
 
 from __future__ import annotations
 
@@ -159,7 +159,7 @@ HEADERS: tuple[Headers, ...] = (
                '708',
         archive_root='shaderc-2024.3/libshaderc/include'),
     # The vk* functions as pointers, filled from whichever Vulkan library
-    # is loaded when Kivy starts (kivy/lib/vkgl). Not newer than the Vulkan
+    # is loaded when Kivy starts (kivy_vulkan/vkgl). Not newer than the Vulkan
     # headers above: it names every function of its own version.
     Headers(
         directories=('volk',),
@@ -1065,10 +1065,10 @@ def resolve_archs(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    kivy_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parent.parent
 
     parser = argparse.ArgumentParser(
-        description='Build what the Kivy Vulkan backend is built against.')
+        description='Build what kivy-vulkan is built against.')
     parser.add_argument(
         '--platform', choices=sorted(PLATFORMS),
         help='target platform (default: this machine\'s)')
@@ -1080,7 +1080,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         '--deps-root', default=os.environ.get('KIVY_DEPS_ROOT'),
         help='where dist/ is made (default: $KIVY_DEPS_ROOT, else '
-             'kivy-dependencies in the Kivy checkout)')
+             'kivy-dependencies beside tools)')
     parser.add_argument(
         '--nucleant', metavar='release|PATH',
         help='development shortcut: reuse the libraries NucleantVulkan '
@@ -1120,7 +1120,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     'not a NucleantVulkan checkout: {}'.format(checkout))
 
         deps_root = Path(
-            args.deps_root or kivy_root / 'kivy-dependencies'
+            args.deps_root or project_root / 'kivy-dependencies'
         ).expanduser().resolve()
 
         for arch in resolve_archs(platform_name, platform, args.arch):
@@ -1146,7 +1146,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print('error: {}'.format(error), file=sys.stderr)
         return 1
 
-    log('done. Build Kivy with KIVY_DEPS_ROOT={}'.format(deps_root))
+    log('done, in {}. Next: uv sync'.format(deps_root))
     if platform.notes:
         log(platform.notes)
     return 0

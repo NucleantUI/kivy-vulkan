@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-# Skia for the Vulkan backend
-# ===========================
+# Skia for kivy-vulkan
+# ====================
 #
 # Builds Skia from the upstream source (``SKIA``) and fills
-# ``$KIVY_DEPS_ROOT/dist`` with what ``USE_SKIA`` is built against:
+# ``$KIVY_DEPS_ROOT/dist`` with what kivy-vulkan's Skia is built against:
 #
 # ``dist/<lib>/libskia.a``
 #     Skia and the libraries it brings (FreeType, libpng, libjpeg-turbo,
@@ -32,12 +32,12 @@
 #
 # ::
 #
-#     python tools/build_skia_dependencies.py
-#     python tools/build_skia_dependencies.py --arch x86_64
-#     python tools/build_skia_dependencies.py --platform android
-#     python tools/build_skia_dependencies.py --list
+#     uv run tools/build_skia_dependencies.py
+#     uv run tools/build_skia_dependencies.py --arch x86_64
+#     uv run tools/build_skia_dependencies.py --platform android
+#     uv run tools/build_skia_dependencies.py --list
 #
-# ``KIVY_DEPS_ROOT`` (default ``./kivy-dependencies`` in the Kivy checkout) is
+# ``KIVY_DEPS_ROOT`` (default ``./kivy-dependencies`` beside ``tools``) is
 # read from the environment when ``--deps-root`` is not given.
 
 from __future__ import annotations
@@ -404,7 +404,7 @@ def resolve_archs(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    kivy_root = Path(__file__).resolve().parent.parent
+    project_root = Path(__file__).resolve().parent.parent
 
     parser = argparse.ArgumentParser(
         description='Build Skia for the Kivy Vulkan backend.')
@@ -419,7 +419,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         '--deps-root', default=os.environ.get('KIVY_DEPS_ROOT'),
         help='where dist/ is made (default: $KIVY_DEPS_ROOT, else '
-             'kivy-dependencies in the Kivy checkout)')
+             'kivy-dependencies beside tools)')
     parser.add_argument(
         '--clean', action='store_true',
         help='remove the build tree once the library is installed')
@@ -443,7 +443,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     platform_name, ', '.join(PLATFORMS)))
         platform = PLATFORMS[platform_name]
         deps_root = Path(
-            args.deps_root or kivy_root / 'kivy-dependencies'
+            args.deps_root or project_root / 'kivy-dependencies'
         ).expanduser().resolve()
 
         for arch, cpus in resolve_archs(platform_name, platform, args.arch):
@@ -461,8 +461,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print('error: {}'.format(error), file=sys.stderr)
         return 1
 
-    log('done. Build Kivy with KIVY_DEPS_ROOT={} and USE_SKIA=1'.format(
-        deps_root))
+    log('done, in {}. Next: uv sync'.format(deps_root))
     if platform.notes:
         log(platform.notes)
     return 0
