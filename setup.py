@@ -1,0 +1,258 @@
+# The extensions of kivy-vulkan. What the project is, is in pyproject.toml.
+#
+# They are compiled against the Kivy that is installed where this runs: its
+# Cython declarations (kivy/graphics/*.pxd) and its headers. Kivy itself is
+# not imported for that.
+#
+# What they link is looked up in ``KIVY_VULKAN_INCLUDE_DIR`` /
+# ``KIVY_VULKAN_LIB_DIR`` (Skia: ``KIVY_SKIA_INCLUDE_DIR`` /
+# ``KIVY_SKIA_LIB_DIR``), else in ``$KIVY_DEPS_ROOT/dist``, else in
+# ``kivy-dependencies/dist`` beside this file, which is where
+# ``tools/build_vulkan_dependencies.py`` and
+# ``tools/build_skia_dependencies.py`` put it.
+#
+# What differs between platforms is in the ``PLATFORMS`` table and nowhere
+# else. A platform without a row is not built yet: it needs this row, its
+# file of ``vkgl/src`` (see vkgl_platform.h), its file that implements
+# ``_window_vulkan_implem.h``, and its rows in the two dependency scripts.
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from Cython.Build import cythonize
+from setuptools import Extension, setup
+
+ROOT: Path = Path(__file__).resolve().parent
+
+#: The package, from this file's folder: setuptools takes no absolute path.
+PACKAGE: str = 'src/kivy_vulkan'
+
+#: The files of ``vkgl/src`` every platform compiles.
+VKGL_SOURCES: tuple[str, ...] = (
+    'vkgl_api.cpp', 'vkgl_context.cpp', 'vkgl_device.cpp',
+    'vkgl_direct.cpp', 'vkgl_draw.cpp', 'vkgl_frame.cpp', 'vkgl_glsl.cpp',
+    'vkgl_images.cpp', 'vkgl_programs.cpp', 'vkgl_spirv.cpp',
+    'vkgl_surface.cpp')
+
+
+@dataclass(frozen=True)
+class Platform:
+    #: The file of ``vkgl/src`` that holds the platform's own code.
+    vkgl_source: str
+    #: What the Vulkan layer links by name.
+    vkgl_libraries: tuple[str, ...]
+    #: What it links by path, from the dependencies' lib folder: static,
+    #: and -l would prefer a dylib of the same name if one sat beside it.
+    vkgl_static_libraries: tuple[str, ...]
+    #: The files of that folder that have to be there.
+    vkgl_needed: tuple[str, ...]
+    #: The link argument that says where the drivers are looked for; ``{}``
+    #: is the dependencies' lib folder. No Vulkan library is linked: the
+    #: driver is opened when Kivy starts.
+    vkgl_rpath: str | None
+    #: The file that implements ``_window_vulkan_implem.h``, in
+    #: ``core/window``, and what it is compiled and linked with.
+    window_source: str
+    window_compile_args: tuple[str, ...]
+    window_link_args: tuple[str, ...]
+    #: Skia's library, and what the extension that holds it needs.
+    skia_library: str
+    skia_compile_args: tuple[str, ...]
+    skia_link_args: tuple[str, ...]
+
+
+#: By ``sys.platform``.
+PLATFORMS: dict[str, Platform] = {
+    'darwin': Platform(
+        vkgl_source='vkgl_platform_apple.cpp',
+        # objc: the autorelease pools around its calls.
+        vkgl_libraries=('objc',),
+        vkgl_static_libraries=('libshaderc_combined.a',),
+        vkgl_needed=('libMoltenVK.dylib', 'libshaderc_combined.a'),
+        vkgl_rpath='-Wl,-rpath,{}',
+        window_source='_window_vulkan_macos.m',
+        window_compile_args=('-fobjc-arc',),
+        window_link_args=(
+            '-framework', 'Cocoa',
+            '-framework', 'QuartzCore',
+            '-framework', 'IOKit'),
+        skia_library='libskia.a',
+        # Skia sets its own oldest macOS (11); the extension that holds it
+        # cannot claim an older one.
+        skia_compile_args=('-mmacosx-version-min=11.0',),
+        # What Skia's own fonts and image code call on Apple's platforms.
+        skia_link_args=(
+            '-mmacosx-version-min=11.0',
+            '-framework', 'CoreFoundation',
+            '-framework', 'CoreGraphics',
+            '-framework', 'CoreText',
+            '-framework', 'ImageIO'),
+    ),
+}
+
+
+def kivy_folder() -> Path:
+    spec = importlib.util.find_spec('kivy')
+    if spec is None or not spec.submodule_search_locations:
+        raise SystemExit(
+            'kivy-vulkan is built against an installed Kivy, and none is '
+            'installed here. Build it with tools/build_kivy.py.')
+    return Path(spec.submodule_search_locations[0])
+
+
+def kivy_includes(kivy: Path) -> list[str]:
+    # The same folders as kivy.get_includes().
+    return [
+        str(kivy / 'graphics'), str(kivy / 'tools' / 'gles_compat'),
+        str(kivy / 'include')]
+
+
+def dependencies(include_name: str, lib_name: str, *parts: str) -> tuple[
+        Path, Path]:
+    # The include and lib folders: from the two variables, else under the
+    # dependencies' root.
+    root = Path(os.environ.get(
+        'KIVY_DEPS_ROOT', ROOT / 'kivy-dependencies')) / 'dist'
+    include = Path(os.environ.get(
+        include_name, root.joinpath('include', *parts))).resolve()
+    lib = Path(os.environ.get(lib_name, root / 'lib')).resolve()
+    return include, lib
+
+
+def need(files: list[Path], script: str) -> None:
+    missing = [str(path) for path in files if not path.exists()]
+    if missing:
+        raise SystemExit(
+            'kivy-vulkan: not found:\n    {}\nRun tools/{} (it fills '
+            'kivy-dependencies/dist), or set KIVY_DEPS_ROOT to where it '
+            'was run.'.format('\n    '.join(missing), script))
+
+
+def generate_gl_protos(kivy: Path) -> None:
+    # vkgl_gl_protos.h is made from the cgl.pxd of the Kivy that is built
+    # against, never kept in git.
+    subprocess.run([
+        sys.executable, str(ROOT / PACKAGE / 'vkgl' / 'generate_gl_protos.py'),
+        str(kivy / 'graphics' / 'cgl.pxd')], check=True)
+
+
+def extensions() -> list[Extension]:
+    platform = PLATFORMS.get(sys.platform)
+    if platform is None:
+        raise SystemExit(
+            'kivy-vulkan: no row for {} in PLATFORMS of setup.py'.format(
+                sys.platform))
+    kivy = kivy_folder()
+    kivy_headers = kivy_includes(kivy)
+    vkgl_include = '{}/vkgl/include'.format(PACKAGE)
+
+    vulkan_include, vulkan_lib = dependencies(
+        'KIVY_VULKAN_INCLUDE_DIR', 'KIVY_VULKAN_LIB_DIR')
+    need([
+        vulkan_include / 'vulkan' / 'vulkan.h',
+        vulkan_include / 'volk' / 'volk.h',
+        vulkan_include / 'shaderc' / 'shaderc.h',
+    ] + [vulkan_lib / name for name in platform.vkgl_needed],
+        'build_vulkan_dependencies.py')
+
+    skia_include, skia_lib = dependencies(
+        'KIVY_SKIA_INCLUDE_DIR', 'KIVY_SKIA_LIB_DIR', 'skia')
+    skia_library = skia_lib / platform.skia_library
+    # The defines Skia was built with: its classes are laid out by them.
+    skia_defines = skia_library.with_suffix('.defines')
+    need([
+        skia_include / 'include' / 'core' / 'SkCanvas.h', skia_library,
+        skia_defines], 'build_skia_dependencies.py')
+    skia_macros: list[tuple[str, str | None]] = []
+    for line in skia_defines.read_text().split('\n'):
+        name, equals, value = line.strip().partition('=')
+        if name:
+            skia_macros.append((name, value if equals else None))
+
+    generate_gl_protos(kivy)
+
+    return [
+        # The GL implementation is compiled into this one extension; the
+        # others reach it through the cdef functions vulkan_context.pxd
+        # declares.
+        Extension(
+            'kivy_vulkan.graphics.vulkan_backend.vulkan_context',
+            ['{}/graphics/vulkan_backend/vulkan_context.pyx'.format(PACKAGE)]
+            + ['{}/vkgl/src/{}'.format(PACKAGE, name)
+               for name in VKGL_SOURCES + (platform.vkgl_source,)],
+            language='c++',
+            # Kivy's headers: the GL types the layer is written in.
+            include_dirs=kivy_headers + [str(vulkan_include), vkgl_include],
+            libraries=list(platform.vkgl_libraries),
+            extra_objects=[
+                str(vulkan_lib / name)
+                for name in platform.vkgl_static_libraries],
+            extra_compile_args=['-std=c++17'],
+            extra_link_args=[
+                platform.vkgl_rpath.format(vulkan_lib)
+            ] if platform.vkgl_rpath else [],
+        ),
+        # Kivy's GL function table, pointed at the functions above. It has
+        # Kivy's GL types and links no OpenGL.
+        Extension(
+            'kivy_vulkan.graphics.cgl_vulkan',
+            ['{}/graphics/cgl_vulkan.pyx'.format(PACKAGE)],
+            include_dirs=kivy_headers,
+        ),
+        # Instructions drawn with Vulkan itself. It has the types of the
+        # direct part's header and links nothing: its functions come as a
+        # table from vulkan_context.
+        Extension(
+            'kivy_vulkan.graphics.vk_instructions',
+            ['{}/graphics/vk_instructions.pyx'.format(PACKAGE)],
+            include_dirs=kivy_headers + [vkgl_include],
+        ),
+        # The native window. It links nothing of Vulkan: the surface is
+        # made by vulkan_context, from the address of what the window gives.
+        Extension(
+            'kivy_vulkan.core.window._window_vulkan',
+            ['{}/core/window/_window_vulkan.pyx'.format(PACKAGE),
+             '{}/core/window/{}'.format(PACKAGE, platform.window_source)],
+            extra_compile_args=list(platform.window_compile_args),
+            extra_link_args=list(platform.window_link_args),
+        ),
+        # Skia, static, drawing into the textures of the Vulkan layer whose
+        # device it shares.
+        Extension(
+            'kivy_vulkan.skia._skia',
+            ['{}/skia/_skia.pyx'.format(PACKAGE),
+             '{}/skia/skia_implem.cpp'.format(PACKAGE)],
+            language='c++',
+            # The Vulkan headers Skia's own include.
+            include_dirs=kivy_headers + [
+                str(skia_include), str(vulkan_include)],
+            # Named by its path: static, and nothing else may be picked.
+            extra_objects=[str(skia_library)],
+            define_macros=skia_macros,
+            extra_compile_args=['-std=c++17'] + list(
+                platform.skia_compile_args),
+            extra_link_args=list(platform.skia_link_args),
+        ),
+    ]
+
+
+def cythonized() -> list[Extension]:
+    kivy = kivy_folder()
+    return cythonize(
+        extensions(),
+        # Our own declarations, then Kivy's .pxi files.
+        include_path=['src'] + kivy_includes(kivy),
+        # As Kivy compiles its own files.
+        compiler_directives={
+            'c_string_encoding': 'utf-8',
+            'language_level': 3,
+        })
+
+
+setup(ext_modules=cythonized())

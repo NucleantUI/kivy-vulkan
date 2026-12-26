@@ -1,0 +1,49 @@
+[project]
+name = "kivy-vulkan"
+version = "0.1.0"
+description = "Vulkan provider for Kivy apps: the window, Kivy's OpenGL calls on Vulkan, text and images by Skia, SPIR-V shaders"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+# A Kivy that has kivy.core.register_external_provider: tools/build_kivy.py
+# builds it into ./wheelhouse.
+dependencies = ["kivy>=2.3.2,<2.4"]
+
+# The extensions are compiled against Kivy's Cython declarations and headers.
+[build-system]
+requires = [
+    "setuptools>=77",
+    "Cython>=3.1,<3.4",
+    "kivy>=2.3.2,<2.4",
+]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# The stubs hold the documentation; the .pxd files are what another extension
+# cimports.
+[tool.setuptools.package-data]
+kivy_vulkan = ["**/*.pyi", "**/*.pxd"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "py-patcher @ git+https://github.com/Py-Swift/PyPatcher@init_upload",
+]
+
+# Kivy comes from ./wheelhouse and from nowhere else: PyPI has a Kivy of the
+# same version, without what kivy-vulkan registers itself with.
+[[tool.uv.index]]
+name = "wheelhouse"
+url = "./wheelhouse"
+format = "flat"
+explicit = true
+
+[tool.uv.sources]
+kivy = { index = "wheelhouse" }
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
