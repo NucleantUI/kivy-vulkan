@@ -124,17 +124,22 @@ def encode_image(
     Raises :class:`SkiaError`."""
 
 
-def fill_surface(
-    surface: object, color: Sequence[float],
-    rect: Sequence[float] | None = None,
-) -> None:
-    """Fills the surface in the capsule `surface` (one a
+class TakenSurface:
+    """The surface out of the capsule a
     :class:`~kivy_vulkan.graphics.skia_instructions.SkiaSurfaceInstruction`
-    hands out) with `color`, rgba as straight alpha, in place of what it
-    held: all of it, or `rect`, (x, y, width, height) in its pixels from the
-    top left.
+    hands over, kept with a reference of its own: what a library that wraps
+    Skia does with the capsule.
 
-    It is there to check a surface with. What draws a picture is a library
-    that wraps Skia.
+    It is there to check a surface with. What draws a picture is such a
+    library.
 
-    A ``ValueError`` for a capsule that holds the surface no longer."""
+    A ``ValueError`` for a capsule that is not being handed over."""
+
+    def __init__(self, capsule: object) -> None: ...
+
+    def fill(
+        self, color: Sequence[float], rect: Sequence[float] | None = None,
+    ) -> None:
+        """Fills the surface with `color`, rgba as straight alpha, in place
+        of what it held: all of it, or `rect`, (x, y, width, height) in its
+        pixels from the top left."""

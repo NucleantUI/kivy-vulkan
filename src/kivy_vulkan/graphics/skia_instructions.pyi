@@ -3,28 +3,32 @@ Skia instructions
 =================
 
 An instruction whose picture is drawn with Skia by someone else: it has the
-surface, and hands it out. Nothing here draws. A library that wraps Skia
-takes the surface out of the capsule it is handed (skia-python:
-``skia.Surface.FromCapsule(capsule)``) and draws on it with Skia's own
-calls::
+surface, and hands it over in a capsule. Nothing here draws. A library that
+wraps Skia makes its own object of the surface when it is handed it
+(skia-python: ``skia.Surface.FromCapsule(capsule)``), keeps that, and draws
+on it with Skia's own calls whenever it likes::
 
     import skia
     from kivy_vulkan.graphics.skia_instructions import SkiaSurfaceInstruction
 
 
-    class Dot(SkiaSurfaceInstruction):
-        def draw_surface(self, surface: object) -> None:
-            canvas = skia.Surface.FromCapsule(surface).getCanvas()
-            canvas.clear(skia.ColorTRANSPARENT)
-            canvas.drawCircle(50, 50, 40, skia.Paint(Color=skia.ColorRED))
+    class Picture(SkiaSurfaceInstruction):
+        def on_surface(self, surface: object) -> None:
+            self.skia_surface = skia.Surface.FromCapsule(surface)
 
 
     with widget.canvas:
-        dot = Dot(rect=(0, 0, 100, 100))
+        picture = Picture(rect=(0, 0, 100, 100))
+
+    canvas = picture.skia_surface.getCanvas()
+    canvas.drawCircle(50, 50, 40, skia.Paint(Color=skia.ColorRED))
+    picture.ask_update()
 
 The surface is Skia's own, on the Vulkan device Kivy draws with: an image of
 that device, drawn on by the Skia this package has. What takes it out of the
 capsule has to be built with the same Skia, of the same build.
+
+In Cython the class is inherited from ``skia_instructions.pxd``.
 
 Main thread only.
 '''
@@ -46,14 +50,18 @@ class SkiaSurfaceInstruction(VkCanvas):
     texture. It holds no instructions: adding one is a ``TypeError``.
 
     The surface is as many pixels as the rectangle takes up where it is
-    shown, its first row the top one, as Skia counts. It holds what was
-    drawn on it until it is drawn on again, and is laid over what is there
-    with the opacity of the instruction: where nothing was drawn, what is
-    under it shows.
+    shown, its first row the top one, as Skia counts. It is transparent
+    until it is drawn on, holds what was drawn until that is drawn over,
+    and is laid over what is there with the opacity of the instruction.
 
-    The picture is drawn in :meth:`draw_surface`, when it is needed. Between
-    frames it is drawn on between :meth:`begin_surface` and
-    :meth:`end_surface`.
+    It is made when `rect` is set, for the size given, so it can be drawn
+    on right away. With no `rect` it is made when the instruction is first
+    drawn. Another one, empty, takes its place when the rectangle takes up
+    another number of pixels; one that is only moved is kept.
+
+    What is drawn on the surface is shown at the next frame Kivy draws:
+    :meth:`ask_update` has one drawn. Whoever draws on it never flushes or
+    submits it.
 
     :Parameters:
         `rect`: tuple, defaults to None
@@ -66,41 +74,25 @@ class SkiaSurfaceInstruction(VkCanvas):
 
     @property
     def surface_size(self) -> tuple[int, int] | None:
-        '''The width and height of the surface in pixels. None until the
-        instruction has been drawn: it is then that it gets its surface.'''
+        '''The width and height of the surface in pixels. None while there
+        is none yet.'''
 
-    def draw_surface(self, surface: object) -> None:
-        '''Called for the picture to be drawn on `surface`, a capsule named
-        ``SkSurface`` that holds Skia's ``SkSurface *``. To be overridden;
-        as it is, nothing is drawn.
+    def on_surface(self, surface: object) -> None:
+        '''Called with each surface when it is made, the first and every
+        one that takes its place: `surface` is a capsule named ``SkSurface``
+        that holds Skia's ``SkSurface *``. To be overridden by what keeps
+        an object of the surface; as it is, it does nothing.
 
-        It is called while the instruction is drawn, when the surface is
-        new (the first time, and when the rectangle takes up another number
-        of pixels) and after :meth:`ask_update`. A new surface is empty; one
-        that is drawn again holds what it held.
+        The capsule is how the surface gets here and nothing more: the
+        surface is taken out of it in this call, and cannot be after it.
+        What was made of the surface before is let go of here, and not
+        drawn on any more.
 
-        The capsule holds the surface until this returns, and nothing after
-        that. What is taken out of it is not kept, and is never flushed or
-        submitted: what was drawn goes to the device when this returns.'''
+        The first call can be while the instruction is being made, before
+        the ``__init__`` of a subclass has gone on.'''
 
     def ask_update(self) -> None:
-        '''Has :meth:`draw_surface` called again at the next frame.'''
-
-    def begin_surface(self) -> object | None:
-        '''The capsule of the surface, to draw on it now: between frames,
-        over what it holds. :meth:`end_surface` follows, and the picture is
-        shown at the next frame without :meth:`draw_surface` being called.
-
-        None before the instruction has been drawn once: it has no surface
-        yet. A ``RuntimeError`` when the surface is being drawn on
-        already.'''
-
-    def end_surface(self) -> None:
-        '''What was drawn since :meth:`begin_surface` goes to the device,
-        and the capsule holds the surface no longer. Drawing that was not
-        ended ends when the instruction is drawn.
-
-        A ``RuntimeError`` when the surface is not being drawn on.'''
+        '''Has what was drawn on the surface shown at the next frame.'''
 
     def add(self, c: Instruction) -> None:
         '''A ``TypeError``: it holds no instructions.'''

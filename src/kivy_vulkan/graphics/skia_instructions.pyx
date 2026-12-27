@@ -4,6 +4,8 @@ include "../include/config.pxi"
 include "opcodes.pxi"
 
 from cpython.pycapsule cimport PyCapsule_New, PyCapsule_SetName
+from libc.math cimport ceil
+from libc.stdint cimport uint32_t
 
 from collections.abc import Sequence
 
@@ -12,7 +14,8 @@ from kivy.graphics.instructions cimport (
 from kivy_vulkan.graphics.vk_instructions cimport VkCanvas, VkImage
 from kivy_vulkan.graphics.vulkan_backend.vkgl_direct cimport vkgl_direct_api
 from kivy_vulkan.graphics.vulkan_backend.vulkan_context cimport vulkan_direct_table
-from kivy_vulkan.skia._skia cimport surface_begin, surface_end
+from kivy_vulkan.skia._skia cimport (
+    surface_flush, surface_generation, surface_of)
 
 __all__ = ('SkiaSurfaceInstruction',)
 
@@ -20,27 +23,35 @@ __all__ = ('SkiaSurfaceInstruction',)
 cdef const vkgl_direct_api *_api = \
     <const vkgl_direct_api *>vulkan_direct_table()
 
-# What the capsule of a surface is called while the surface may be drawn
-# on, which is the name skia-python's Surface.FromCapsule() takes, and
-# after.
+# What the capsule of a surface is called while it is handed over, which
+# is the name skia-python's Surface.FromCapsule() takes, and after.
 cdef const char *_SURFACE = "SkSurface"
 cdef const char *_SURFACE_ENDED = "SkSurface, ended"
 
+# The most pixels a side has, as VkCanvas places a rectangle.
+cdef int _LONGEST = 8192
+
 
 cdef class SkiaSurfaceInstruction(VkCanvas):
-    # The capsule handed out, until the drawing on its surface ends.
-    cdef object _capsule
-    # The picture is to be drawn (again).
-    cdef bint _stale
-    # The size of `rect` the surface was made for.
-    cdef double _made_for[2]
+    # What it holds, and what a subclass in Cython has: skia_instructions.pxd.
 
     def __init__(
             self, *, rect: Sequence[float] | None = None,
             **kwargs: object) -> None:
-        self._capsule = None
-        self._stale = True
+        self._surface = NULL
+        self._changed = False
+        self._generation = 0
+        # Sets `rect`, and with it the first surface.
         VkCanvas.__init__(self, rect=rect, **kwargs)
+
+    @property
+    def rect(self) -> tuple[float, float, float, float] | None:
+        return self._rect
+
+    @rect.setter
+    def rect(self, value: Sequence[float] | None) -> None:
+        VkCanvas.rect.__set__(self, value)
+        self._fit()
 
     cpdef add(self, Instruction c):
         raise TypeError(
@@ -58,42 +69,58 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
             return None
         return self._content._width, self._content._height
 
-    def draw_surface(self, surface: object) -> None:
+    cpdef on_surface(self, object surface):
         pass
 
     def ask_update(self) -> None:
-        self._stale = True
+        self._changed = True
         self._touch()
 
-    def begin_surface(self) -> object | None:
-        if self._capsule is not None:
-            raise RuntimeError(
-                '{}: its surface is being drawn on already'.format(
-                    type(self).__name__))
-        if self._content is None:
-            return None
-        return self._begin()
+    cdef int _fit(self) except -1:
+        # The pixels `rect` takes up when nothing scales it, as _place()
+        # counts them. Drawn at another size, apply() makes another surface.
+        cdef int width, height
+        if self._rect is None:
+            return 0
+        width = min(<int>ceil(self._rect_values[2] - .001), _LONGEST)
+        height = min(<int>ceil(self._rect_values[3] - .001), _LONGEST)
+        if width <= 0 or height <= 0:
+            return 0
+        if self._content is None or self._content._width != width or \
+                self._content._height != height:
+            self._make(width, height)
+            self._touch()
+        self._made_for[0] = self._rect_values[2]
+        self._made_for[1] = self._rect_values[3]
+        return 0
 
-    def end_surface(self) -> None:
-        if self._capsule is None:
-            raise RuntimeError(
-                '{}: its surface is not being drawn on'.format(
-                    type(self).__name__))
-        self._end()
-        self._touch()
-
-    cdef object _begin(self):
-        cdef void *surface = surface_begin(self._content._target)
-        self._capsule = PyCapsule_New(surface, _SURFACE, NULL)
-        return self._capsule
-
-    cdef int _end(self) except -1:
-        capsule = self._capsule
-        self._capsule = None
-        # Whoever kept the capsule cannot take the surface out of it again.
-        PyCapsule_SetName(capsule, _SURFACE_ENDED)
+    cdef int _make(self, int width, int height) except -1:
+        # The image before is let go of at the end of this, after whoever
+        # has an object of its surface has let go of that.
+        cdef VkImage before = self._content
+        cdef VkImage image = VkImage(width, height)
+        cdef void *surface
+        # Nothing drawn is transparent; the clear is on the queue before
+        # Skia has the image.
+        _api.target_clear(image._target, NULL)
+        surface = surface_of(image._target)
+        self._content = image
+        self._image = None
+        self._spare_a = None
+        self._spare_b = None
+        self._made_for[0] = self._rect_values[2]
+        self._made_for[1] = self._rect_values[3]
+        self._surface = surface
+        self._generation = 0
+        self._changed = True
         self._passes_dirty = True
-        surface_end(self._content._target)
+        # The capsule is how the surface gets to whoever draws on it, and
+        # is kept by no one: the surface cannot be taken out of it again.
+        capsule = PyCapsule_New(surface, _SURFACE, NULL)
+        try:
+            self.on_surface(capsule)
+        finally:
+            PyCapsule_SetName(capsule, _SURFACE_ENDED)
         return 0
 
     cdef bint _moved_only(self, const int *px):
@@ -113,15 +140,11 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         cdef int index
         cdef float tint[4]
         cdef const float *tinted = NULL
+        cdef uint32_t generation
         cdef double opacity
         cdef RenderContext context
         if not self._place(px, viewport):
             return 0
-
-        # Drawing that was begun and not ended ends here: its picture is
-        # about to be shown.
-        if self._capsule is not None:
-            self._end()
 
         if self._content is not None and self._moved_only(px):
             px[2] = self._content._width
@@ -129,22 +152,17 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         elif self._content is None or \
                 self._content._width != px[2] or \
                 self._content._height != px[3]:
-            self._content = VkImage(px[2], px[3])
-            self._spare_a = None
-            self._spare_b = None
-            self._made_for[0] = self._rect_values[2]
-            self._made_for[1] = self._rect_values[3]
-            self._stale = True
+            self._make(px[2], px[3])
         for index in range(4):
             self._px[index] = px[index]
 
-        if self._stale:
-            self._stale = False
-            capsule = self._begin()
-            try:
-                self.draw_surface(capsule)
-            finally:
-                self._end()
+        # What was drawn on the surface since it was last shown.
+        generation = surface_generation(self._surface)
+        if self._changed or generation != self._generation:
+            self._changed = False
+            self._generation = generation
+            surface_flush(self._content._target)
+            self._passes_dirty = True
 
         if self._passes_dirty or self._is_animated():
             self._run_passes()

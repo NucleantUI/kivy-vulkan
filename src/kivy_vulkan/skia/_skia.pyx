@@ -18,7 +18,7 @@ from kivy.graphics.texture cimport TextureRegion
 __all__ = (
     'SkiaError', 'Font', 'gpu_available', 'text_extents', 'font_metrics',
     'draw_text', 'image_size', 'draw_image', 'image_pixels', 'encode_image',
-    'fill_surface')
+    'TakenSurface')
 
 
 # The targets of the Vulkan backend's direct part.
@@ -116,8 +116,11 @@ cdef extern from "skia_implem.h" nogil:
         size_t *out_length)
     void kvskia_free(void *memory)
 
-    void *kvskia_surface_begin(void *target)
-    int kvskia_surface_end(void *target)
+    void *kvskia_surface(void *target)
+    int kvskia_surface_flush(void *target)
+    uint32_t kvskia_surface_generation(void *surface)
+    void kvskia_surface_ref(void *surface)
+    void kvskia_surface_unref(void *surface)
     void kvskia_surface_fill(
         void *surface, const float *color, const float *rect)
 
@@ -382,30 +385,47 @@ def encode_image(fmt, const unsigned char[::1] pixels not None, int width,
 
 # The surface of a target, for another extension to hand out: _skia.pxd.
 
-cdef void *surface_begin(vkgl_target *target) except NULL:
-    cdef void *surface = kvskia_surface_begin(target)
+cdef void *surface_of(vkgl_target *target) except NULL:
+    cdef void *surface = kvskia_surface(target)
     if surface == NULL:
         raise _error()
     return surface
 
 
-cdef int surface_end(vkgl_target *target) except -1:
-    if not kvskia_surface_end(target):
+cdef int surface_flush(vkgl_target *target) except -1:
+    if not kvskia_surface_flush(target):
         raise _error()
     return 0
 
 
-def fill_surface(surface, color, rect=None):
-    cdef float values[4]
-    cdef float where[4]
-    cdef const float *part = NULL
-    cdef int index
-    # The name skia-python's Surface.FromCapsule() takes.
-    cdef void *pointer = PyCapsule_GetPointer(surface, "SkSurface")
-    for index in range(4):
-        values[index] = color[index]
-    if rect is not None:
+cdef uint32_t surface_generation(void *surface) noexcept nogil:
+    return kvskia_surface_generation(surface)
+
+
+cdef class TakenSurface:
+    cdef void *_surface
+
+    def __cinit__(self, capsule):
+        self._surface = NULL
+        # The name skia-python's Surface.FromCapsule() takes.
+        cdef void *pointer = PyCapsule_GetPointer(capsule, "SkSurface")
+        kvskia_surface_ref(pointer)
+        self._surface = pointer
+
+    def __dealloc__(self):
+        if self._surface != NULL:
+            kvskia_surface_unref(self._surface)
+            self._surface = NULL
+
+    def fill(self, color, rect=None):
+        cdef float values[4]
+        cdef float where[4]
+        cdef const float *part = NULL
+        cdef int index
         for index in range(4):
-            where[index] = rect[index]
-        part = where
-    kvskia_surface_fill(pointer, values, part)
+            values[index] = color[index]
+        if rect is not None:
+            for index in range(4):
+                where[index] = rect[index]
+            part = where
+        kvskia_surface_fill(self._surface, values, part)

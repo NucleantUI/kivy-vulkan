@@ -170,16 +170,28 @@ void kvskia_free(void *memory);
    RGBA8, its first row the top one. Nothing is done to the pixels: a target
    holds premultiplied colour, as Skia draws.
 
-   The surface stays with the target's image and is gone with it. Whoever
-   is handed it draws between this and kvskia_surface_end(), never flushes
-   or submits it, and keeps nothing of it after. NULL on failure. */
-void *kvskia_surface_begin(void *target);
+   The surface stays with the target's image and is gone with it: the
+   same one is returned for as long as the image is there. Whoever is
+   handed it draws on it at any time, and never flushes or submits it:
+   what is drawn is kept by Skia until kvskia_surface_flush(). NULL on
+   failure. */
+void *kvskia_surface(void *target);
 
-/* What was drawn on the surface of `target` goes onto the queue, ahead of
-   what the Vulkan backend records next. */
-int kvskia_surface_end(void *target);
+/* What was drawn on the surface of `target` since the last time goes onto
+   the queue, ahead of what the Vulkan backend records next. */
+int kvskia_surface_flush(void *target);
 
-/* Fills `surface` (of kvskia_surface_begin) with `color` (straight alpha),
+/* A number that is another one each time something was drawn on `surface`
+   (of kvskia_surface) since it was last asked for: SkSurface's
+   generationID(). */
+uint32_t kvskia_surface_generation(void *surface);
+
+/* A reference of one's own on `surface` (of kvskia_surface), as a library
+   that wraps Skia takes one, and its release. */
+void kvskia_surface_ref(void *surface);
+void kvskia_surface_unref(void *surface);
+
+/* Fills `surface` (of kvskia_surface) with `color` (straight alpha),
    in place of what it held: all of it, or the rectangle `rect` (x, y of its
    top left, width, height) when that is not NULL. */
 void kvskia_surface_fill(void *surface, const float color[4], const float rect[4]);

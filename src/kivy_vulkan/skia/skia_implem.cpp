@@ -625,21 +625,33 @@ int kvskia_encode_image(
     return 1;
 }
 
-void *kvskia_surface_begin(void *target) {
+void *kvskia_surface(void *target) {
     Drawer *drawer = targetDrawer(target);
     return drawer ? drawer->surface.get() : nullptr;
 }
 
-int kvskia_surface_end(void *target) {
-    /* Once more: what the backend recorded since the surface was handed
-       out is on the queue ahead of what was drawn on it, and Skia knows
-       the layout that left the image in. */
+int kvskia_surface_flush(void *target) {
+    /* What the backend recorded since is on the queue ahead of what was
+       drawn on the surface, and Skia knows the layout that left the image
+       in. */
     Drawer *drawer = targetDrawer(target);
     if (!drawer) return 0;
     VkImageLayout layout;
     bool submitted = flushDrawer(drawer, &layout);
     g_backend.target_end(target, (uint32_t)layout);
     return submitted || fail("Skia could not submit its drawing") ? 1 : 0;
+}
+
+uint32_t kvskia_surface_generation(void *surface) {
+    return surface ? static_cast<SkSurface *>(surface)->generationID() : 0;
+}
+
+void kvskia_surface_ref(void *surface) {
+    if (surface) static_cast<SkSurface *>(surface)->ref();
+}
+
+void kvskia_surface_unref(void *surface) {
+    if (surface) static_cast<SkSurface *>(surface)->unref();
 }
 
 void kvskia_surface_fill(void *surface, const float color[4], const float rect[4]) {

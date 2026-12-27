@@ -1,9 +1,10 @@
 # kivy_vulkan.graphics.skia_instructions: the instruction whose picture is
 # drawn on a surface of Skia's, handed out in a capsule.
 #
-# What takes the surface out of the capsule here is _skia.fill_surface(),
-# which fills it with a colour: a library that wraps Skia takes it out the
-# same way and draws what it likes.
+# What takes the surface out of the capsule here is _skia.TakenSurface,
+# which keeps it and fills it with a colour: a library that wraps Skia
+# takes it out the same way, keeps its own object of it and draws what it
+# likes.
 #
 # Everything is drawn into an Fbo of Kivy's, the way a widget's canvas is
 # drawn into the window, and the pixels are read back: from the Fbo (rows
@@ -22,11 +23,11 @@ import pytest
 
 from kivy.graphics import (
     ClearBuffers, ClearColor, Color, Fbo, PopMatrix, PushMatrix, Rectangle,
-    Translate)
+    Scale, Translate)
 from kivy_vulkan.graphics.skia_instructions import SkiaSurfaceInstruction
 from kivy_vulkan.graphics.vk_instructions import (
     ShaderBuffer, VkCanvas, VkImage, VkShader, spirv_assemble)
-from kivy_vulkan.skia._skia import fill_surface
+from kivy_vulkan.skia._skia import TakenSurface
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -80,23 +81,30 @@ def near(got: Sequence[int], want: Sequence[int], slack: int = 2) -> bool:
 
 
 class Picture(SkiaSurfaceInstruction):
-    # Red, with green over the right half of its top half: Skia counts its
-    # rows from the top. Keeps every capsule it was handed.
+    # Takes each surface it is handed out of its capsule and keeps it, as a
+    # library that wraps Skia does; the one before is let go of.
 
-    def __init__(
-            self, *, color: Rgba = (1., 0., 0., 1.),
-            rect: Rect | None = None) -> None:
+    def __init__(self, *, rect: Rect | None = None) -> None:
+        # Before the instruction is made: with a rectangle it is handed
+        # its first surface while it is.
+        self.skia: TakenSurface | None = None
+        self.handed: int = 0
+        self.capsule: object = None
         super().__init__(rect=rect)
-        self.color: Rgba = color
-        self.surfaces: list[object] = []
 
-    def draw_surface(self, surface: object) -> None:
-        self.surfaces.append(surface)
+    def on_surface(self, surface: object) -> None:
+        self.handed += 1
+        self.capsule = surface
+        self.skia = TakenSurface(surface)
+
+    def paint(self, color: Rgba = (1., 0., 0., 1.)) -> None:
+        # `color`, with green over the right half of its top half: Skia
+        # counts its rows from the top.
         width, height = self.surface_size
-        fill_surface(surface, self.color)
-        fill_surface(
-            surface, (0., 1., 0., 1.),
-            (width / 2., 0., width / 2., height / 2.))
+        self.skia.fill(color)
+        self.skia.fill(
+            (0., 1., 0., 1.), (width / 2., 0., width / 2., height / 2.))
+        self.ask_update()
 
 
 class Tint:
@@ -111,16 +119,18 @@ class Tint:
         buffer.pack(self.PACKED, 1., 1., 1., 1., 1.)
 
 
-def test_skia_draws_the_picture_on_the_surface_it_is_handed() -> None:
+def test_the_surface_is_there_when_the_rectangle_is_given() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
-        picture = Picture()
-    assert picture.surface_size is None
+        picture = Picture(rect=(0, 0, 64, 64))
+    # Before anything was drawn.
+    assert picture.handed == 1
+    assert picture.surface_size == (64, 64)
+    picture.paint()
     assert at(fbo, 8, 8) == RED
     assert at(fbo, 8, 56) == RED
     assert at(fbo, 56, 56) == GREEN
     assert at(fbo, 56, 8) == RED
-    assert picture.surface_size == (64, 64)
 
     # The image is what Skia drew, its first row the top one.
     image = picture.image
@@ -131,49 +141,83 @@ def test_skia_draws_the_picture_on_the_surface_it_is_handed() -> None:
     assert image_at(image, 56, 56) == RED
 
 
-def test_the_picture_is_drawn_once_until_it_is_asked_for_again() -> None:
+def test_without_a_rectangle_the_surface_is_there_once_it_is_drawn() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
         picture = Picture()
+    assert picture.handed == 0
+    assert picture.surface_size is None
+    # All of what it is drawn into, and nothing on it.
+    assert at(fbo, 8, 8) == BLACK
+    assert picture.handed == 1
+    assert picture.surface_size == (64, 64)
+    picture.paint()
     assert at(fbo, 8, 8) == RED
-    assert len(picture.surfaces) == 1
+    assert at(fbo, 56, 56) == GREEN
 
-    # What holds the instruction is drawn again: the picture is what it was.
+
+def test_the_capsule_is_the_way_the_surface_gets_there_and_no_more() -> None:
+    picture = Picture(rect=(0, 0, 64, 64))
+    assert type(picture.capsule).__name__ == 'PyCapsule'
+    # Taken out of it while it was handed over; not after.
+    assert picture.skia is not None
+    with pytest.raises(ValueError):
+        TakenSurface(picture.capsule)
+
+
+def test_what_is_drawn_on_the_surface_is_shown_at_the_next_frame() -> None:
+    fbo = make_fbo(64, 64)
+    with fbo:
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.paint()
+    assert at(fbo, 8, 8) == RED
+
+    # Drawn again with nothing new on the surface: the picture it was.
     fbo.ask_update()
     assert at(fbo, 8, 8) == RED
-    assert len(picture.surfaces) == 1
 
-    picture.color = (0., 0., 1., 1.)
+    # Over what it holds, at any time, on the same surface.
+    picture.skia.fill((0., 0., 1., 1.), (0., 32., 32., 32.))
     picture.ask_update()
+    assert picture.handed == 1
     assert at(fbo, 8, 8) == BLUE
+    assert at(fbo, 56, 8) == RED
     assert at(fbo, 56, 56) == GREEN
-    assert len(picture.surfaces) == 2
+
+    # A frame that is drawn for another reason shows it as well.
+    picture.skia.fill((0., 1., 0., 1.))
+    fbo.ask_update()
+    assert at(fbo, 8, 8) == GREEN
 
 
 def test_the_surface_has_the_pixels_of_the_rectangle() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
         picture = Picture(rect=(16, 8, 32, 16))
+    picture.paint()
     assert at(fbo, 20, 12) == RED
     assert at(fbo, 44, 20) == GREEN
     assert at(fbo, 8, 12) == BLACK
     assert at(fbo, 20, 28) == BLACK
     assert picture.surface_size == (32, 16)
-    assert len(picture.surfaces) == 1
+    assert picture.handed == 1
 
-    # Somewhere else it is the same picture.
+    # Somewhere else it is the same surface, with what it holds.
     picture.rect = (0, 40, 32, 16)
     assert at(fbo, 20, 12) == BLACK
     assert at(fbo, 4, 44) == RED
     assert at(fbo, 28, 52) == GREEN
-    assert len(picture.surfaces) == 1
+    assert picture.handed == 1
 
-    # Of another size it is a new surface, drawn again.
+    # Of another size it is a new one, there at once and empty.
     picture.rect = (0, 0, 64, 32)
+    assert picture.handed == 2
+    assert picture.surface_size == (64, 32)
+    assert at(fbo, 8, 8) == BLACK
+    assert image_at(picture.image, 8, 8) == NOTHING
+    picture.paint()
     assert at(fbo, 8, 8) == RED
     assert at(fbo, 56, 28) == GREEN
-    assert picture.surface_size == (64, 32)
-    assert len(picture.surfaces) == 2
 
 
 def test_a_rectangle_moved_by_part_of_a_pixel_keeps_its_surface() -> None:
@@ -183,12 +227,14 @@ def test_a_rectangle_moved_by_part_of_a_pixel_keeps_its_surface() -> None:
         move = Translate(0, 0)
         picture = Picture(rect=(8, 8, 32, 32))
         PopMatrix()
+    picture.paint()
     assert at(fbo, 12, 12) == RED
     for x in (.25, .5, .75, 1.5, 7.3):
         move.x = x
         fbo.draw()
         assert picture.surface_size == (32, 32)
-    assert len(picture.surfaces) == 1
+    assert picture.handed == 1
+    assert image_at(picture.image, 4, 28) == RED
 
 
 def test_kivys_matrices_place_the_rectangle() -> None:
@@ -198,63 +244,32 @@ def test_kivys_matrices_place_the_rectangle() -> None:
         Translate(32, 32)
         picture = Picture(rect=(0, 0, 32, 32))
         PopMatrix()
+    picture.paint()
     assert at(fbo, 8, 8) == BLACK
     assert at(fbo, 40, 40) == RED
     assert at(fbo, 56, 56) == GREEN
     assert picture.surface_size == (32, 32)
+    assert picture.handed == 1
 
 
-def test_the_capsule_holds_the_surface_only_while_it_is_drawn_on() -> None:
+def test_a_rectangle_that_is_scaled_gets_a_surface_of_what_it_takes_up() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
-        picture = Picture()
+        PushMatrix()
+        Scale(2, 2, 1)
+        picture = Picture(rect=(0, 0, 32, 32))
+        PopMatrix()
+    assert picture.surface_size == (32, 32)
+    # Drawn twice as large: another surface, handed over when it is.
     fbo.draw()
-    kept = picture.surfaces[0]
-    assert type(kept).__name__ == 'PyCapsule'
-    with pytest.raises(ValueError):
-        fill_surface(kept, (0., 0., 1., 1.))
+    assert picture.surface_size == (64, 64)
+    assert picture.handed == 2
+    picture.paint()
     assert at(fbo, 8, 8) == RED
-
-
-def test_the_surface_can_be_drawn_on_between_frames() -> None:
-    fbo = make_fbo(64, 64)
-    with fbo:
-        picture = Picture()
-    # It has no surface before it was shown once.
-    assert picture.begin_surface() is None
-    assert at(fbo, 8, 8) == RED
-
-    surface = picture.begin_surface()
-    with pytest.raises(RuntimeError):
-        picture.begin_surface()
-    fill_surface(surface, (0., 0., 1., 1.), (0., 32., 32., 32.))
-    picture.end_surface()
-    with pytest.raises(RuntimeError):
-        picture.end_surface()
-    with pytest.raises(ValueError):
-        fill_surface(surface, (0., 0., 1., 1.))
-
-    # What was there stays, what was drawn is over it, and the picture was
-    # not asked for again.
-    assert at(fbo, 8, 8) == BLUE
-    assert at(fbo, 56, 8) == RED
     assert at(fbo, 56, 56) == GREEN
-    assert len(picture.surfaces) == 1
-
-
-def test_drawing_that_was_not_ended_ends_when_the_picture_is_shown() -> None:
-    fbo = make_fbo(64, 64)
-    with fbo:
-        picture = Picture()
-    assert at(fbo, 8, 8) == RED
-    surface = picture.begin_surface()
-    fill_surface(surface, (0., 0., 1., 1.))
     fbo.ask_update()
-    assert at(fbo, 8, 8) == BLUE
-    with pytest.raises(ValueError):
-        fill_surface(surface, (1., 0., 0., 1.))
-    assert picture.begin_surface() is not None
-    picture.end_surface()
+    fbo.draw()
+    assert picture.handed == 2
 
 
 def test_the_picture_is_laid_over_what_is_there() -> None:
@@ -263,7 +278,8 @@ def test_the_picture_is_laid_over_what_is_there() -> None:
         Color(0, 0, 1, 1)
         Rectangle(size=(64, 64))
         Color(1, 1, 1, 1)
-        picture = Picture(color=(1., 0., 0., .5))
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.paint((1., 0., 0., .5))
     # Half of the red over the blue, and the green that hides it.
     assert near(at(fbo, 8, 8), (128, 0, 128, 255))
     assert at(fbo, 56, 56) == GREEN
@@ -273,16 +289,14 @@ def test_the_picture_is_laid_over_what_is_there() -> None:
 
 def test_where_skia_drew_nothing_what_is_there_shows() -> None:
     fbo = make_fbo(64, 64)
-
-    class Corner(SkiaSurfaceInstruction):
-        def draw_surface(self, surface: object) -> None:
-            fill_surface(surface, (1., 0., 0., 1.), (0., 0., 32., 32.))
-
     with fbo:
         Color(0, 0, 1, 1)
         Rectangle(size=(64, 64))
         Color(1, 1, 1, 1)
-        corner = Corner()
+        corner = Picture(rect=(0, 0, 64, 64))
+    assert at(fbo, 8, 56) == BLUE
+    corner.skia.fill((1., 0., 0., 1.), (0., 0., 32., 32.))
+    corner.ask_update()
     assert at(fbo, 8, 56) == RED
     assert at(fbo, 56, 8) == BLUE
     assert image_at(corner.image, 56, 56) == NOTHING
@@ -291,28 +305,27 @@ def test_where_skia_drew_nothing_what_is_there_shows() -> None:
 def test_opacity_is_in_how_the_picture_is_shown() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
-        picture = Picture()
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.paint()
     picture.opacity = .5
     assert near(at(fbo, 8, 8), (128, 0, 0, 255))
     assert image_at(picture.image, 8, 56) == RED
-    assert len(picture.surfaces) == 1
 
 
 def test_a_post_shader_works_on_what_skia_drew() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
-        picture = Picture()
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.paint()
     assert at(fbo, 8, 8) == RED
     with open(os.path.join(SHADERS, 'tint.spvasm')) as stream:
         shader = VkShader(spirv_assemble(stream.read()), input=Tint())
     picture.add_post_shader(shader)
     assert at(fbo, 8, 8) == BLUE
     assert picture.image is not picture.content
-    assert len(picture.surfaces) == 1
 
     # A new picture goes through the shader again.
-    picture.color = (0., 1., 0., 1.)
-    picture.ask_update()
+    picture.paint((0., 1., 0., 1.))
     assert at(fbo, 8, 8) != BLUE
     picture.remove_post_shader(shader)
     assert at(fbo, 8, 8) == GREEN
@@ -327,33 +340,28 @@ def test_it_is_drawn_into_a_canvas_with_an_image_of_its_own() -> None:
         Rectangle(size=(64, 64))
         Color(1, 1, 1, 1)
         picture = Picture(rect=(32, 0, 32, 32))
+    picture.paint()
     assert at(fbo, 8, 8) == BLUE
     assert at(fbo, 40, 8) == RED
     assert at(fbo, 56, 24) == GREEN
     assert image_at(canvas.image, 40, 56) == RED
-    assert len(picture.surfaces) == 1
 
 
-def test_kivys_text_can_be_drawn_while_the_surface_is_handed_out() -> None:
+def test_kivys_text_can_be_drawn_between_what_is_drawn_on_the_surface() -> None:
     from kivy.core.text import Label
 
     fbo = make_fbo(64, 64)
-    sizes: list[tuple[int, int]] = []
-
-    class Labelled(SkiaSurfaceInstruction):
-        def draw_surface(self, surface: object) -> None:
-            fill_surface(surface, (1., 0., 0., 1.))
-            # Skia draws this into a texture of Kivy's, in between.
-            label = Label(text='Skia', font_size=20)
-            label.refresh()
-            sizes.append(label.texture.size)
-            fill_surface(surface, (0., 1., 0., 1.), (32., 0., 32., 32.))
-
     with fbo:
-        Labelled()
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.skia.fill((1., 0., 0., 1.))
+    # Skia draws this into a texture of Kivy's, in between.
+    label = Label(text='Skia', font_size=20)
+    label.refresh()
+    assert label.texture.size[0] > 0
+    picture.skia.fill((0., 1., 0., 1.), (32., 0., 32., 32.))
+    picture.ask_update()
     assert at(fbo, 8, 8) == RED
     assert at(fbo, 56, 56) == GREEN
-    assert sizes and sizes[0][0] > 0
 
 
 def test_it_holds_no_instructions() -> None:
@@ -365,10 +373,11 @@ def test_it_holds_no_instructions() -> None:
             Rectangle()
 
 
-def test_the_surface_goes_with_the_instruction() -> None:
+def test_the_image_goes_with_the_instruction() -> None:
     fbo = make_fbo(64, 64)
     with fbo:
-        picture = Picture()
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.paint()
     assert at(fbo, 8, 8) == RED
     gone = ref(picture)
     fbo.remove(picture)
@@ -379,7 +388,8 @@ def test_the_surface_goes_with_the_instruction() -> None:
 
     # And another one draws after it.
     with fbo:
-        Picture(color=(0., 0., 1., 1.))
+        after = Picture(rect=(0, 0, 64, 64))
+    after.paint((0., 0., 1., 1.))
     assert at(fbo, 8, 8) == BLUE
 
 
@@ -393,6 +403,7 @@ def test_the_window_shows_the_picture(window: WindowBase) -> None:
                 # The bottom left quarter of the window.
                 self.picture: Picture = Picture(
                     rect=(0, 0, window.width / 2., window.height / 2.))
+            self.picture.paint()
 
     def shown() -> tuple[Pixel, Pixel, Pixel]:
         # What the window hands to the display: the middle of the top right
@@ -425,8 +436,7 @@ def test_the_window_shows_the_picture(window: WindowBase) -> None:
     window.add_widget(widget)
     try:
         assert shown() == (GREEN, RED, BLACK)
-        widget.picture.color = (0., 0., 1., 1.)
-        widget.picture.ask_update()
+        widget.picture.paint((0., 0., 1., 1.))
         assert shown() == (GREEN, BLUE, BLACK)
     finally:
         window.remove_widget(widget)
