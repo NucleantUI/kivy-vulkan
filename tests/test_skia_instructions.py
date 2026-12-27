@@ -272,6 +272,93 @@ def test_a_rectangle_that_is_scaled_gets_a_surface_of_what_it_takes_up() -> None
     assert picture.handed == 2
 
 
+class Lived(Picture):
+    # Draws when it is about to be shown, and counts what it is called for.
+
+    def __init__(self, *, rect: Rect | None = None) -> None:
+        self.shown: int = 0
+        self.frames: list[float] = []
+        super().__init__(rect=rect)
+
+    def on_canvas(self) -> None:
+        self.shown += 1
+        self.skia.fill((1., 0., 0., 1.))
+
+    def update_canvas(self, dt: float) -> None:
+        self.frames.append(dt)
+        self.skia.fill((0., 0., 1., 1.), (0., 0., 32., 32.))
+
+
+def test_on_canvas_is_called_when_it_is_about_to_be_shown() -> None:
+    fbo = make_fbo(64, 64)
+    with fbo:
+        picture = Lived(rect=(0, 0, 64, 64))
+    # It has its surface, and is not shown yet.
+    assert (picture.handed, picture.shown) == (1, 0)
+    # What is drawn there is in that frame.
+    assert at(fbo, 8, 8) == RED
+    assert picture.shown == 1
+    fbo.ask_update()
+    fbo.draw()
+    assert picture.shown == 1
+
+    # Again for another surface, which is an empty one.
+    picture.rect = (0, 0, 32, 32)
+    assert (picture.handed, picture.shown) == (2, 1)
+    assert at(fbo, 8, 8) == RED
+    assert at(fbo, 40, 40) == BLACK
+    assert picture.shown == 2
+
+
+def test_update_canvas_is_called_at_each_frame_while_it_is_shown() -> None:
+    from kivy.clock import Clock
+
+    fbo = make_fbo(64, 64)
+    with fbo:
+        picture = Lived(rect=(0, 0, 64, 64))
+    # Not before it was drawn once.
+    Clock.tick()
+    assert picture.frames == []
+    assert at(fbo, 8, 56) == RED
+
+    # With the time since the frame before, and it is drawn again by itself.
+    Clock.tick()
+    assert len(picture.frames) == 1 and picture.frames[0] >= 0.
+    assert at(fbo, 8, 56) == BLUE
+    assert at(fbo, 56, 8) == RED
+    Clock.tick()
+    assert len(picture.frames) == 2
+    assert picture.shown == 1
+
+    # Not after it is taken out of what is drawn.
+    fbo.remove(picture)
+    fbo.draw()
+    Clock.tick()
+    Clock.tick()
+    assert len(picture.frames) == 2
+    # And again when it is back.
+    fbo.add(picture)
+    fbo.draw()
+    Clock.tick()
+    assert len(picture.frames) == 3
+
+
+def test_one_without_an_update_of_its_own_is_drawn_when_it_is_asked() -> None:
+    from kivy.clock import Clock
+
+    fbo = make_fbo(64, 64)
+    with fbo:
+        picture = Picture(rect=(0, 0, 64, 64))
+    picture.paint()
+    assert at(fbo, 8, 8) == RED
+    Clock.tick()
+    # Nothing has it drawn again by itself.
+    picture.skia.fill((0., 0., 1., 1.))
+    assert at(fbo, 8, 8) == RED
+    picture.ask_update()
+    assert at(fbo, 8, 8) == BLUE
+
+
 def test_the_picture_is_laid_over_what_is_there() -> None:
     fbo = make_fbo(64, 64)
     with fbo:

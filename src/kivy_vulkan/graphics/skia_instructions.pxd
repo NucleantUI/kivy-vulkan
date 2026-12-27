@@ -18,11 +18,27 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
     cdef uint32_t _generation
     # The size of `rect` the surface was made for.
     cdef double _made_for[2]
+    # The surface was not shown yet: on_canvas() is due when it is.
+    cdef bint _fresh
+    # The instruction is being drawn: apply() is going on.
+    cdef bint _showing
+    # update_canvas() is a subclass's own. Such an instruction is updated
+    # at each frame while it is shown: `_listed` says it is among those of
+    # the module, and `_drawn` that it was drawn since the frame before.
+    cdef bint _updates
+    cdef bint _listed
+    cdef bint _drawn
 
     # Called with each surface that is made, in a capsule that is the way
     # it gets there and nothing after: here a subclass in Cython makes its
     # own object of the surface and lets go of the one before.
     cpdef on_surface(self, object surface)
+
+    # What a subclass draws in: when the instruction is about to be shown
+    # with a surface it was not shown with before, and at each frame while
+    # it is shown, with the seconds since the frame before.
+    cpdef on_canvas(self)
+    cpdef update_canvas(self, double dt)
 
     # A surface for `rect` as it is given, ahead of the first draw.
     cdef int _fit(self) except -1
