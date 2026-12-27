@@ -272,6 +272,29 @@ def test_a_rectangle_that_is_scaled_gets_a_surface_of_what_it_takes_up() -> None
     assert picture.handed == 2
 
 
+def test_a_scaled_rectangle_that_is_moved_keeps_its_surface() -> None:
+    # What a camera does to what walks under it.
+    fbo = make_fbo(64, 64)
+    with fbo:
+        PushMatrix()
+        Scale(.5, .5, 1)
+        picture = Picture(rect=(0, 0, 32, 32))
+        PopMatrix()
+    fbo.draw()
+    assert picture.surface_size == (16, 16)
+    assert picture.handed == 2
+    picture.paint()
+    assert at(fbo, 4, 4) == RED
+    for x in (8., 20.5, 33.25, 64.):
+        picture.rect = (x, 16, 32, 32)
+        assert picture.handed == 2
+        fbo.draw()
+        assert picture.surface_size == (16, 16)
+    assert picture.handed == 2
+    assert at(fbo, 36, 12) == RED
+    assert at(fbo, 4, 4) == BLACK
+
+
 class Lived(Picture):
     # Draws when it is about to be shown, and counts the times.
 

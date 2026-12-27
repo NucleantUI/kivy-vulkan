@@ -86,6 +86,12 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         cdef int width, height
         if self._rect is None:
             return 0
+        # Somewhere else, and of the size it was: the surface it has is the
+        # one for that size, however many pixels apply() found it to be.
+        if self._content is not None and \
+                self._rect_values[2] == self._made_for[0] and \
+                self._rect_values[3] == self._made_for[1]:
+            return 0
         width = min(<int>ceil(self._rect_values[2] - .001), _LONGEST)
         height = min(<int>ceil(self._rect_values[3] - .001), _LONGEST)
         if width <= 0 or height <= 0:
