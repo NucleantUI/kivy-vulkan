@@ -272,6 +272,52 @@ def test_a_rectangle_that_is_scaled_gets_a_surface_of_what_it_takes_up() -> None
     assert picture.handed == 2
 
 
+class Lived(Picture):
+    # Draws when it is about to be shown, and counts the times.
+
+    def __init__(self, *, rect: Rect | None = None) -> None:
+        self.shown: int = 0
+        super().__init__(rect=rect)
+
+    def on_first_draw(self) -> None:
+        self.shown += 1
+        self.skia.fill((1., 0., 0., 1.))
+
+
+def test_on_first_draw_is_called_when_it_is_about_to_be_shown() -> None:
+    fbo = make_fbo(64, 64)
+    with fbo:
+        picture = Lived(rect=(0, 0, 64, 64))
+    # It has its surface, and is not shown yet.
+    assert (picture.handed, picture.shown) == (1, 0)
+    # What is drawn there is in that frame.
+    assert at(fbo, 8, 8) == RED
+    assert picture.shown == 1
+    fbo.ask_update()
+    fbo.draw()
+    assert picture.shown == 1
+
+    # Again for another surface, which is an empty one.
+    picture.rect = (0, 0, 32, 32)
+    assert (picture.handed, picture.shown) == (2, 1)
+    assert at(fbo, 8, 8) == RED
+    assert at(fbo, 40, 40) == BLACK
+    assert picture.shown == 2
+
+
+def test_what_is_drawn_after_the_first_draw_is_shown_when_it_is_asked() -> None:
+    fbo = make_fbo(64, 64)
+    with fbo:
+        picture = Lived(rect=(0, 0, 64, 64))
+    assert at(fbo, 8, 8) == RED
+    # Nothing has it drawn again by itself.
+    picture.skia.fill((0., 0., 1., 1.))
+    assert at(fbo, 8, 8) == RED
+    picture.ask_update()
+    assert at(fbo, 8, 8) == BLUE
+    assert picture.shown == 1
+
+
 def test_the_picture_is_laid_over_what_is_there() -> None:
     fbo = make_fbo(64, 64)
     with fbo:

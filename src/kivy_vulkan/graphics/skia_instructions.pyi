@@ -15,13 +15,18 @@ on it with Skia's own calls whenever it likes::
     class Picture(SkiaSurfaceInstruction):
         def on_surface(self, surface: object) -> None:
             self.skia_surface = skia.Surface.FromCapsule(surface)
+            self.skia_canvas = self.skia_surface.getCanvas()
+
+        def on_first_draw(self) -> None:
+            self.paint = skia.Paint(Color=skia.ColorRED)
+            self.skia_canvas.drawCircle(50, 50, 40, self.paint)
 
 
     with widget.canvas:
         picture = Picture(rect=(0, 0, 100, 100))
 
-    canvas = picture.skia_surface.getCanvas()
-    canvas.drawCircle(50, 50, 40, skia.Paint(Color=skia.ColorRED))
+    # Later, by whoever sees that what it shows changed.
+    picture.skia_canvas.drawCircle(50, 50, 20, picture.paint)
     picture.ask_update()
 
 The surface is Skia's own, on the Vulkan device Kivy draws with: an image of
@@ -59,9 +64,10 @@ class SkiaSurfaceInstruction(VkCanvas):
     drawn. Another one, empty, takes its place when the rectangle takes up
     another number of pixels; one that is only moved is kept.
 
-    What is drawn on the surface is shown at the next frame Kivy draws:
-    :meth:`ask_update` has one drawn. Whoever draws on it never flushes or
-    submits it.
+    A subclass sets up what it draws in :meth:`on_first_draw`, when the
+    instruction is about to be shown. What is drawn on the surface at any
+    other time is shown at the next frame Kivy draws: :meth:`ask_update`
+    has one drawn. Whoever draws on it never flushes or submits it.
 
     :Parameters:
         `rect`: tuple, defaults to None
@@ -90,6 +96,13 @@ class SkiaSurfaceInstruction(VkCanvas):
 
         The first call can be while the instruction is being made, before
         the ``__init__`` of a subclass has gone on.'''
+
+    def on_first_draw(self) -> None:
+        '''Called when the instruction is about to be shown with a surface
+        it was not shown with before: the first time it is drawn, and each
+        time after another surface took the place of its own, which is an
+        empty one. To be overridden by what sets up its drawing here; what
+        is drawn here is in that frame. As it is, it does nothing.'''
 
     def ask_update(self) -> None:
         '''Has what was drawn on the surface shown at the next frame.'''

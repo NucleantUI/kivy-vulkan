@@ -41,6 +41,7 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         self._surface = NULL
         self._changed = False
         self._generation = 0
+        self._fresh = False
         # Sets `rect`, and with it the first surface.
         VkCanvas.__init__(self, rect=rect, **kwargs)
 
@@ -70,6 +71,9 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         return self._content._width, self._content._height
 
     cpdef on_surface(self, object surface):
+        pass
+
+    cpdef on_first_draw(self):
         pass
 
     def ask_update(self) -> None:
@@ -113,6 +117,7 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         self._surface = surface
         self._generation = 0
         self._changed = True
+        self._fresh = True
         self._passes_dirty = True
         # The capsule is how the surface gets to whoever draws on it, and
         # is kept by no one: the surface cannot be taken out of it again.
@@ -155,6 +160,11 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
             self._make(px[2], px[3])
         for index in range(4):
             self._px[index] = px[index]
+
+        # About to be shown with this surface for the first time.
+        if self._fresh:
+            self._fresh = False
+            self.on_first_draw()
 
         # What was drawn on the surface since it was last shown.
         generation = surface_generation(self._surface)
