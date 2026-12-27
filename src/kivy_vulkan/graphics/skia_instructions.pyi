@@ -59,12 +59,9 @@ class SkiaSurfaceInstruction(VkCanvas):
     drawn. Another one, empty, takes its place when the rectangle takes up
     another number of pixels; one that is only moved is kept.
 
-    A subclass draws in two methods of its own, and needs no Clock for
-    it: :meth:`on_canvas`, when the instruction is about to be shown, and
-    :meth:`update_canvas`, at each frame while it is shown. What is drawn
-    at any other time is shown at the next frame Kivy draws:
-    :meth:`ask_update` has one drawn. Whoever draws on the surface never
-    flushes or submits it.
+    What is drawn on the surface is shown at the next frame Kivy draws:
+    :meth:`ask_update` has one drawn. Whoever draws on it never flushes or
+    submits it.
 
     :Parameters:
         `rect`: tuple, defaults to None
@@ -93,21 +90,6 @@ class SkiaSurfaceInstruction(VkCanvas):
 
         The first call can be while the instruction is being made, before
         the ``__init__`` of a subclass has gone on.'''
-
-    def on_canvas(self) -> None:
-        '''Called when the instruction is about to be shown with a surface
-        it was not shown with before: the first time it is drawn, and each
-        time after another surface took the place of its own, which is an
-        empty one. To be overridden; what is drawn here is in that frame.'''
-
-    def update_canvas(self, dt: float) -> None:
-        '''Called at each frame while the instruction is shown, with the
-        seconds since the frame before, when a subclass has one of its own:
-        the instruction is then drawn again at each frame. It is not called
-        before the instruction was drawn once, nor after it is taken out of
-        what is drawn.
-
-        The frames are the Clock's, which the display paces.'''
 
     def ask_update(self) -> None:
         '''Has what was drawn on the surface shown at the next frame.'''

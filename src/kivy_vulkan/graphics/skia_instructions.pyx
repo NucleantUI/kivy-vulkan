@@ -8,9 +8,6 @@ from libc.math cimport ceil
 from libc.stdint cimport uint32_t
 
 from collections.abc import Sequence
-from weakref import ref
-
-from kivy.clock import Clock
 
 from kivy.graphics.instructions cimport (
     Instruction, RenderContext, getActiveContext)
@@ -34,47 +31,6 @@ cdef const char *_SURFACE_ENDED = "SkSurface, ended"
 # The most pixels a side has, as VkCanvas places a rectangle.
 cdef int _LONGEST = 8192
 
-# The instructions that are shown and have an update_canvas() of their own,
-# as weak references, and the one event of the Clock that is there while
-# there are any. The display paces the Clock: each of its frames updates
-# every one of them and has it drawn again. One that was not drawn at the
-# frame before is shown no longer, and is left out until it is drawn again.
-cdef list _updated = []
-cdef object _frame_event = None
-
-
-cdef int _update_at_each_frame(SkiaSurfaceInstruction instruction) except -1:
-    global _frame_event
-    instruction._listed = True
-    _updated.append(ref(instruction))
-    if _frame_event is None:
-        _frame_event = Clock.schedule_interval(_frame, 0)
-    return 0
-
-
-def _frame(dt: float) -> bool:
-    global _frame_event
-    cdef SkiaSurfaceInstruction instruction
-    cdef list shown = []
-    for reference in _updated:
-        instruction = reference()
-        if instruction is None:
-            continue
-        if not instruction._drawn:
-            instruction._listed = False
-            continue
-        instruction._drawn = False
-        shown.append(instruction)
-    # Before any is updated: an update can have another one drawn.
-    _updated[:] = [ref(instruction) for instruction in shown]
-    for instruction in shown:
-        instruction.update_canvas(dt)
-        instruction._touch()
-    if not _updated:
-        _frame_event = None
-        return False
-    return True
-
 
 cdef class SkiaSurfaceInstruction(VkCanvas):
     # What it holds, and what a subclass in Cython has: skia_instructions.pxd.
@@ -85,12 +41,6 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         self._surface = NULL
         self._changed = False
         self._generation = 0
-        self._fresh = False
-        self._showing = False
-        self._listed = False
-        self._drawn = False
-        self._updates = getattr(type(self), 'update_canvas') is not \
-            _NO_UPDATE
         # Sets `rect`, and with it the first surface.
         VkCanvas.__init__(self, rect=rect, **kwargs)
 
@@ -120,12 +70,6 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         return self._content._width, self._content._height
 
     cpdef on_surface(self, object surface):
-        pass
-
-    cpdef on_canvas(self):
-        pass
-
-    cpdef update_canvas(self, double dt):
         pass
 
     def ask_update(self) -> None:
@@ -169,7 +113,6 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         self._surface = surface
         self._generation = 0
         self._changed = True
-        self._fresh = True
         self._passes_dirty = True
         # The capsule is how the surface gets to whoever draws on it, and
         # is kept by no one: the surface cannot be taken out of it again.
@@ -203,35 +146,23 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
         if not self._place(px, viewport):
             return 0
 
-        self._showing = True
-        try:
-            if self._content is not None and self._moved_only(px):
-                px[2] = self._content._width
-                px[3] = self._content._height
-            elif self._content is None or \
-                    self._content._width != px[2] or \
-                    self._content._height != px[3]:
-                self._make(px[2], px[3])
-            for index in range(4):
-                self._px[index] = px[index]
+        if self._content is not None and self._moved_only(px):
+            px[2] = self._content._width
+            px[3] = self._content._height
+        elif self._content is None or \
+                self._content._width != px[2] or \
+                self._content._height != px[3]:
+            self._make(px[2], px[3])
+        for index in range(4):
+            self._px[index] = px[index]
 
-            # About to be shown with this surface for the first time.
-            if self._fresh:
-                self._fresh = False
-                self.on_canvas()
-
-            # What was drawn on the surface since it was last shown.
-            generation = surface_generation(self._surface)
-            if self._changed or generation != self._generation:
-                self._changed = False
-                self._generation = generation
-                surface_flush(self._content._target)
-                self._passes_dirty = True
-        finally:
-            self._showing = False
-        self._drawn = True
-        if self._updates and not self._listed:
-            _update_at_each_frame(self)
+        # What was drawn on the surface since it was last shown.
+        generation = surface_generation(self._surface)
+        if self._changed or generation != self._generation:
+            self._changed = False
+            self._generation = generation
+            surface_flush(self._content._target)
+            self._passes_dirty = True
 
         if self._passes_dirty or self._is_animated():
             self._run_passes()
@@ -253,8 +184,3 @@ cdef class SkiaSurfaceInstruction(VkCanvas):
                 _api.last_error().decode('utf-8', 'replace')))
         self._watch_clock()
         return 0
-
-
-# The update_canvas() of the class itself, which does nothing: what a
-# subclass's own is told from.
-cdef object _NO_UPDATE = getattr(SkiaSurfaceInstruction, 'update_canvas')
