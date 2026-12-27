@@ -69,5 +69,11 @@ cache-keys = [
     { file = "wheelhouse/*.whl" },
 ]
 
+# setup.py builds for macOS 11 and newer, whatever starts the build.
+# delocate, which cibuildwheel runs on the wheel afterwards, takes the oldest
+# macOS from this variable, and cibuildwheel sets an older one by itself.
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

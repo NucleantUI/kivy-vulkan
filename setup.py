@@ -80,6 +80,13 @@ class Platform:
     skia_library: str
     skia_compile_args: tuple[str, ...]
     skia_link_args: tuple[str, ...]
+    #: The oldest system a build is for, whatever starts the build: the
+    #: version, the compiler and linker argument that names it (``{}`` is
+    #: the version), and the variable of the environment a wheel's tag is
+    #: made from. None where a platform has no such thing.
+    oldest_system: str | None
+    oldest_system_arg: str | None
+    oldest_system_variable: str | None
 
 
 #: By ``sys.platform``.
@@ -100,16 +107,20 @@ PLATFORMS: dict[str, Platform] = {
             '-framework', 'QuartzCore',
             '-framework', 'IOKit'),
         skia_library='libskia.a',
-        # Skia sets its own oldest macOS (11); the extension that holds it
-        # cannot claim an older one.
-        skia_compile_args=('-mmacosx-version-min=11.0',),
+        skia_compile_args=(),
         # What Skia's own fonts and image code call on Apple's platforms.
         skia_link_args=(
-            '-mmacosx-version-min=11.0',
             '-framework', 'CoreFoundation',
             '-framework', 'CoreGraphics',
             '-framework', 'CoreText',
             '-framework', 'ImageIO'),
+        # Skia's own oldest macOS, the newest of what is linked: no
+        # extension is built for an older one, as a wheel is tagged for all
+        # of them together. The argument is needed beside the variable: a
+        # Python can have an older one in its own compiler flags.
+        oldest_system='11.0',
+        oldest_system_arg='-mmacosx-version-min={}',
+        oldest_system_variable='MACOSX_DEPLOYMENT_TARGET',
     ),
 }
 
@@ -140,6 +151,33 @@ def dependencies(include_name: str, lib_name: str, *parts: str) -> tuple[
         include_name, root.joinpath('include', *parts))).resolve()
     lib = Path(os.environ.get(lib_name, root / 'lib')).resolve()
     return include, lib
+
+
+def version(text: str) -> tuple[int, ...]:
+    # '11.0' as (11, 0). () for what is no version.
+    try:
+        return tuple(int(part) for part in text.split('.'))
+    except ValueError:
+        return ()
+
+
+def build_for_oldest_system(
+        platform: Platform, built: list[Extension]) -> None:
+    # Every extension for the platform's oldest system, or for a newer one
+    # when the environment asks for that.
+    oldest = platform.oldest_system
+    argument = platform.oldest_system_arg
+    variable = platform.oldest_system_variable
+    if oldest is None or argument is None or variable is None:
+        return
+    asked = os.environ.get(variable, '')
+    if version(asked) > version(oldest):
+        oldest = asked
+    for extension in built:
+        extension.extra_compile_args.append(argument.format(oldest))
+        extension.extra_link_args.append(argument.format(oldest))
+    # What setuptools tags the wheel with.
+    os.environ[variable] = oldest
 
 
 def need(files: list[Path], script: str) -> None:
@@ -194,7 +232,7 @@ def extensions() -> list[Extension]:
 
     generate_gl_protos(kivy)
 
-    return [
+    built = [
         # The GL implementation is compiled into this one extension; the
         # others reach it through the cdef functions vulkan_context.pxd
         # declares.
@@ -262,6 +300,8 @@ def extensions() -> list[Extension]:
             extra_link_args=list(platform.skia_link_args),
         ),
     ]
+    build_for_oldest_system(platform, built)
+    return built
 
 
 def cythonized() -> list[Extension]:
