@@ -48,6 +48,18 @@ typedef struct vkgl_program vkgl_program;
    RGBA8, with a depth and stencil buffer when asked. */
 typedef struct vkgl_target vkgl_target;
 
+/* The image of a target, for what draws into it from outside: a VkImage (a
+   64-bit handle), its VkFormat, the VkImageLayout it was left in and its
+   VkImageUsageFlags. One level, one sample. */
+typedef struct vkgl_target_image {
+    uint64_t image;
+    uint32_t format;
+    uint32_t layout;
+    uint32_t usage;
+    int32_t width;
+    int32_t height;
+} vkgl_target_image;
+
 /* MARK: - Programs */
 
 /* The words of one .spv file. */
@@ -273,6 +285,20 @@ typedef struct vkgl_direct_api {
        release_words(). 1 on success. */
     int (*assemble)(const char *text, size_t length, uint32_t **words, size_t *word_count);
     void (*release_words)(uint32_t *words);
+
+    /* Drawing into a target from outside, on the same queue (Skia), as
+       kivy_vkgl.h has it for a texture. target_draw_begin submits
+       everything recorded so far and fills `out` with the target's image;
+       0 for what is no target, or one that is being drawn into
+       (target_begin). target_draw_end says that the drawing is submitted
+       and left the image in `layout`. */
+    int (*target_draw_begin)(vkgl_target *target, vkgl_target_image *out);
+    void (*target_draw_end)(vkgl_target *target, uint32_t layout);
+    /* What draws into the target from outside (a Skia surface), kept with
+       its image: `release(drawer)` is called before the image is
+       destroyed. NULL when it has none. */
+    void *(*target_drawer)(vkgl_target *target);
+    void (*target_set_drawer)(vkgl_target *target, void *drawer, void (*release)(void *));
 } vkgl_direct_api;
 
 #ifdef __cplusplus

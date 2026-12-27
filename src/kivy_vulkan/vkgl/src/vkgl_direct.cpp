@@ -1409,6 +1409,49 @@ int assemble(const char *text, size_t length, uint32_t **words, size_t *wordCoun
 
 void releaseWords(uint32_t *words) { delete[] words; }
 
+/* MARK: - Drawing into a target from outside */
+
+int targetDrawBegin(vkgl_target *target, vkgl_target_image *out) {
+    Context *ctx = g_context;
+    if (!ctx || !out || !contains(ctx->directTargets, target)) return fail("not a target");
+    if (contains(ctx->targetStack, target)) return fail("the target is being drawn into already");
+    /* What was recorded so far (the target's clear, a draw that samples
+       it) is on the queue ahead of what comes from outside. */
+    ctx->frame.submit();
+    const Image &image = *target->color;
+    out->image = (uint64_t)image.image;
+    out->format = (uint32_t)image.format;
+    out->layout = (uint32_t)image.layout;
+    out->usage = (uint32_t)image.usage;
+    out->width = image.width;
+    out->height = image.height;
+    return 1;
+}
+
+void targetDrawEnd(vkgl_target *target, uint32_t layout) {
+    Context *ctx = g_context;
+    if (!ctx || !contains(ctx->directTargets, target)) return;
+    target->color->layout = (VkImageLayout)layout;
+}
+
+void *targetDrawer(vkgl_target *target) {
+    Context *ctx = g_context;
+    if (!ctx || !contains(ctx->directTargets, target)) return nullptr;
+    return target->color->external;
+}
+
+void targetSetDrawer(vkgl_target *target, void *drawer, void (*release)(void *)) {
+    Context *ctx = g_context;
+    if (!ctx || !contains(ctx->directTargets, target)) {
+        if (drawer && release) release(drawer);
+        return;
+    }
+    Image &image = *target->color;
+    if (image.external && image.releaseExternal && image.external != drawer) image.releaseExternal(image.external);
+    image.external = drawer;
+    image.releaseExternal = release;
+}
+
 const char *lastErrorText() { return lastError().c_str(); }
 
 const vkgl_direct_api kApi = {
@@ -1437,6 +1480,10 @@ const vkgl_direct_api kApi = {
     copyTexture,
     assemble,
     releaseWords,
+    targetDrawBegin,
+    targetDrawEnd,
+    targetDrawer,
+    targetSetDrawer,
 };
 
 }  // namespace

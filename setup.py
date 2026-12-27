@@ -282,8 +282,8 @@ def extensions() -> list[Extension]:
             extra_compile_args=list(platform.window_compile_args),
             extra_link_args=list(platform.window_link_args),
         ),
-        # Skia, static, drawing into the textures of the Vulkan layer whose
-        # device it shares.
+        # Skia, static, drawing into the textures and targets of the Vulkan
+        # layer whose device it shares.
         Extension(
             'kivy_vulkan.skia._skia',
             ['{}/skia/_skia.pyx'.format(PACKAGE),
@@ -291,13 +291,21 @@ def extensions() -> list[Extension]:
             language='c++',
             # The Vulkan headers Skia's own include.
             include_dirs=kivy_headers + [
-                str(skia_include), str(vulkan_include)],
+                str(skia_include), str(vulkan_include), vkgl_include],
             # Named by its path: static, and nothing else may be picked.
             extra_objects=[str(skia_library)],
             define_macros=skia_macros,
             extra_compile_args=['-std=c++17'] + list(
                 platform.skia_compile_args),
             extra_link_args=list(platform.skia_link_args),
+        ),
+        # The instruction that hands a surface of Skia's to Python. It
+        # has no Skia of its own: the surface comes from the extension
+        # above.
+        Extension(
+            'kivy_vulkan.graphics.skia_instructions',
+            ['{}/graphics/skia_instructions.pyx'.format(PACKAGE)],
+            include_dirs=kivy_headers + [vkgl_include],
         ),
     ]
     build_for_oldest_system(platform, built)

@@ -122,3 +122,19 @@ def encode_image(
     first. `quality` is 0-100, for the lossy formats.
 
     Raises :class:`SkiaError`."""
+
+
+def fill_surface(
+    surface: object, color: Sequence[float],
+    rect: Sequence[float] | None = None,
+) -> None:
+    """Fills the surface in the capsule `surface` (one a
+    :class:`~kivy_vulkan.graphics.skia_instructions.SkiaSurfaceInstruction`
+    hands out) with `color`, rgba as straight alpha, in place of what it
+    held: all of it, or `rect`, (x, y, width, height) in its pixels from the
+    top left.
+
+    It is there to check a surface with. What draws a picture is a library
+    that wraps Skia.
+
+    A ``ValueError`` for a capsule that holds the surface no longer."""

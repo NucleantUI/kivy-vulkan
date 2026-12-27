@@ -233,6 +233,7 @@ kivy-dependencies/
 src/kivy_vulkan/clock.c
 src/kivy_vulkan/core/window/_window_vulkan.c
 src/kivy_vulkan/graphics/cgl_vulkan.c
+src/kivy_vulkan/graphics/skia_instructions.c
 src/kivy_vulkan/graphics/vk_instructions.c
 src/kivy_vulkan/graphics/vulkan_backend/vulkan_context.cpp
 src/kivy_vulkan/skia/_skia.cpp

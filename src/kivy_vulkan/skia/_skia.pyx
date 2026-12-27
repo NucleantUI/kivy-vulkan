@@ -1,19 +1,29 @@
 # distutils: language = c++
 # Docstrings: _skia.pyi.
 
+from cpython.pycapsule cimport PyCapsule_GetPointer
 from libc.stdint cimport uint32_t, uint64_t, int32_t
 from libc.stdlib cimport calloc, free
 
+from kivy_vulkan.graphics.vulkan_backend.vkgl_direct cimport (
+    vkgl_direct_api, vkgl_target, vkgl_target_image)
 from kivy_vulkan.graphics.vulkan_backend.vulkan_context cimport (
     VulkanHandles, VulkanTextureInfo, vulkan_handles,
     vulkan_texture_draw_begin, vulkan_texture_draw_end,
-    vulkan_texture_drawer, vulkan_texture_set_drawer, vulkan_at_shutdown)
+    vulkan_texture_drawer, vulkan_texture_set_drawer, vulkan_at_shutdown,
+    vulkan_direct_table)
 
 from kivy.graphics.texture cimport TextureRegion
 
 __all__ = (
     'SkiaError', 'Font', 'gpu_available', 'text_extents', 'font_metrics',
-    'draw_text', 'image_size', 'draw_image', 'image_pixels', 'encode_image')
+    'draw_text', 'image_size', 'draw_image', 'image_pixels', 'encode_image',
+    'fill_surface')
+
+
+# The targets of the Vulkan backend's direct part.
+cdef const vkgl_direct_api *_direct = \
+    <const vkgl_direct_api *>vulkan_direct_table()
 
 
 cdef extern from "skia_implem.h" nogil:
@@ -49,6 +59,12 @@ cdef extern from "skia_implem.h" nogil:
             uint32_t texture, void *drawer,
             void (*release)(void *) noexcept nogil) noexcept nogil
         void (*at_shutdown)(void (*callback)() noexcept nogil) noexcept nogil
+        int (*target_begin)(void *target, kvskia_image *out) noexcept nogil
+        void (*target_end)(void *target, uint32_t layout) noexcept nogil
+        void *(*target_drawer)(void *target) noexcept nogil
+        void (*target_set_drawer)(
+            void *target, void *drawer,
+            void (*release)(void *) noexcept nogil) noexcept nogil
 
     void kvskia_set_backend(const kvskia_backend *backend)
     int kvskia_gpu_available()
@@ -99,6 +115,11 @@ cdef extern from "skia_implem.h" nogil:
         int channels, int flipped, int quality, void **out,
         size_t *out_length)
     void kvskia_free(void *memory)
+
+    void *kvskia_surface_begin(void *target)
+    int kvskia_surface_end(void *target)
+    void kvskia_surface_fill(
+        void *surface, const float *color, const float *rect)
 
 
 # The Vulkan backend is in another extension module: Skia's side is given
@@ -155,6 +176,33 @@ cdef void _backend_at_shutdown(void (*callback)() noexcept nogil) noexcept nogil
     vulkan_at_shutdown(callback)
 
 
+cdef int _backend_target_begin(void *target, kvskia_image *out) noexcept nogil:
+    cdef vkgl_target_image image
+    if not _direct.target_draw_begin(<vkgl_target *>target, &image):
+        return 0
+    out.image = image.image
+    out.format = image.format
+    out.layout = image.layout
+    out.usage = image.usage
+    out.width = image.width
+    out.height = image.height
+    return 1
+
+
+cdef void _backend_target_end(void *target, uint32_t layout) noexcept nogil:
+    _direct.target_draw_end(<vkgl_target *>target, layout)
+
+
+cdef void *_backend_target_drawer(void *target) noexcept nogil:
+    return _direct.target_drawer(<vkgl_target *>target)
+
+
+cdef void _backend_target_set_drawer(
+        void *target, void *drawer,
+        void (*release)(void *) noexcept nogil) noexcept nogil:
+    _direct.target_set_drawer(<vkgl_target *>target, drawer, release)
+
+
 cdef void _connect_backend():
     cdef kvskia_backend backend
     backend.vulkan = _backend_vulkan
@@ -163,6 +211,10 @@ cdef void _connect_backend():
     backend.drawer = _backend_drawer
     backend.set_drawer = _backend_set_drawer
     backend.at_shutdown = _backend_at_shutdown
+    backend.target_begin = _backend_target_begin
+    backend.target_end = _backend_target_end
+    backend.target_drawer = _backend_target_drawer
+    backend.target_set_drawer = _backend_target_set_drawer
     kvskia_set_backend(&backend)
 
 
@@ -326,3 +378,34 @@ def encode_image(fmt, const unsigned char[::1] pixels not None, int width,
         return (<char *>encoded)[:length]
     finally:
         kvskia_free(encoded)
+
+
+# The surface of a target, for another extension to hand out: _skia.pxd.
+
+cdef void *surface_begin(vkgl_target *target) except NULL:
+    cdef void *surface = kvskia_surface_begin(target)
+    if surface == NULL:
+        raise _error()
+    return surface
+
+
+cdef int surface_end(vkgl_target *target) except -1:
+    if not kvskia_surface_end(target):
+        raise _error()
+    return 0
+
+
+def fill_surface(surface, color, rect=None):
+    cdef float values[4]
+    cdef float where[4]
+    cdef const float *part = NULL
+    cdef int index
+    # The name skia-python's Surface.FromCapsule() takes.
+    cdef void *pointer = PyCapsule_GetPointer(surface, "SkSurface")
+    for index in range(4):
+        values[index] = color[index]
+    if rect is not None:
+        for index in range(4):
+            where[index] = rect[index]
+        part = where
+    kvskia_surface_fill(pointer, values, part)

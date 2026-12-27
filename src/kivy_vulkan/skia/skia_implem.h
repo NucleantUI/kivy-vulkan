@@ -71,6 +71,12 @@ typedef struct kvskia_backend {
     void *(*drawer)(uint32_t texture);
     void (*set_drawer)(uint32_t texture, void *drawer, void (*release)(void *));
     void (*at_shutdown)(void (*callback)(void));
+    /* The same four for a target of the direct part (a vkgl_target * of
+       kivy_vkgl_direct.h), which has no mipmaps. */
+    int (*target_begin)(void *target, kvskia_image *out);
+    void (*target_end)(void *target, uint32_t layout);
+    void *(*target_drawer)(void *target);
+    void (*target_set_drawer)(void *target, void *drawer, void (*release)(void *));
 } kvskia_backend;
 
 /* Before anything is drawn. */
@@ -156,6 +162,27 @@ int kvskia_encode_image(
     void **out, size_t *out_length);
 
 void kvskia_free(void *memory);
+
+/* MARK: - A surface for someone else to draw on */
+
+/* The image of `target` (a vkgl_target * of kivy_vkgl_direct.h) as a Skia
+   surface, for whoever draws on it with Skia's own calls: an SkSurface *,
+   RGBA8, its first row the top one. Nothing is done to the pixels: a target
+   holds premultiplied colour, as Skia draws.
+
+   The surface stays with the target's image and is gone with it. Whoever
+   is handed it draws between this and kvskia_surface_end(), never flushes
+   or submits it, and keeps nothing of it after. NULL on failure. */
+void *kvskia_surface_begin(void *target);
+
+/* What was drawn on the surface of `target` goes onto the queue, ahead of
+   what the Vulkan backend records next. */
+int kvskia_surface_end(void *target);
+
+/* Fills `surface` (of kvskia_surface_begin) with `color` (straight alpha),
+   in place of what it held: all of it, or the rectangle `rect` (x, y of its
+   top left, width, height) when that is not NULL. */
+void kvskia_surface_fill(void *surface, const float color[4], const float rect[4]);
 
 #ifdef __cplusplus
 }

@@ -204,6 +204,45 @@ sk_sp<SkRuntimeEffect> straightAlpha() {
     return effect;
 }
 
+/* The backend's image `image` as a surface of Skia's; nullptr when Skia
+   cannot wrap it. */
+Drawer *wrap(Gpu *gpu, const kvskia_image &image) {
+    GrVkImageInfo info;
+    info.fImage = (VkImage)image.image;
+    info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
+    info.fImageLayout = (VkImageLayout)image.layout;
+    info.fFormat = (VkFormat)image.format;
+    info.fImageUsageFlags = image.usage;
+    info.fSampleCount = 1;
+    info.fLevelCount = 1;
+    /* The family that owns it: the image is not shared between queues. */
+    info.fCurrentQueueFamily = gpu->queueFamily;
+    info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+    Drawer *drawer = new Drawer();
+    drawer->target = GrBackendTextures::MakeVk(image.width, image.height, info);
+    SkSurfaceProps properties;
+    drawer->surface = SkSurfaces::WrapBackendTexture(
+        gpu->context.get(), drawer->target, kTopLeft_GrSurfaceOrigin, 1, kRGBA_8888_SkColorType, nullptr,
+        &properties);
+    if (!drawer->surface) {
+        delete drawer;
+        return nullptr;
+    }
+    drawers().insert(drawer);
+    return drawer;
+}
+
+/* What was drawn on the drawer's surface goes onto the backend's queue,
+   after what the backend submitted and before what it records next, and
+   leaves the image in the layout that is returned through `layout`. */
+bool flushDrawer(Drawer *drawer, VkImageLayout *layout) {
+    *layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    skgpu::MutableTextureState state = skgpu::MutableTextureStates::MakeVulkan(*layout, VK_QUEUE_FAMILY_IGNORED);
+    g_gpu->context->flush(drawer->surface.get(), GrFlushInfo(), &state);
+    return g_gpu->context->submit(GrSyncCpu::kNo);
+}
+
 /* Begins a draw into `texture` and returns its surface; endDraw follows. */
 Drawer *beginDraw(uint32_t texture, int width, int height) {
     Gpu *gpu = ::gpu();
@@ -216,31 +255,12 @@ Drawer *beginDraw(uint32_t texture, int width, int height) {
     }
     Drawer *drawer = static_cast<Drawer *>(g_backend.drawer(texture));
     if (!drawer) {
-        GrVkImageInfo info;
-        info.fImage = (VkImage)image.image;
-        info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
-        info.fImageLayout = (VkImageLayout)image.layout;
-        info.fFormat = (VkFormat)image.format;
-        info.fImageUsageFlags = image.usage;
-        info.fSampleCount = 1;
-        info.fLevelCount = 1;
-        /* The family that owns it: the image is not shared between queues. */
-        info.fCurrentQueueFamily = gpu->queueFamily;
-        info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-        drawer = new Drawer();
-        drawer->target = GrBackendTextures::MakeVk(image.width, image.height, info);
-        SkSurfaceProps properties;
-        drawer->surface = SkSurfaces::WrapBackendTexture(
-            gpu->context.get(), drawer->target, kTopLeft_GrSurfaceOrigin, 1, kRGBA_8888_SkColorType, nullptr,
-            &properties);
-        if (!drawer->surface) {
-            delete drawer;
+        drawer = wrap(gpu, image);
+        if (!drawer) {
             g_backend.draw_end(texture, image.layout, 0);
             fail("Skia could not wrap the image of texture " + std::to_string(texture));
             return nullptr;
         }
-        drawers().insert(drawer);
         g_backend.set_drawer(texture, drawer, releaseDrawer);
     }
     /* Where the backend left the image since Skia last saw it. */
@@ -249,14 +269,34 @@ Drawer *beginDraw(uint32_t texture, int width, int height) {
 }
 
 bool endDraw(uint32_t texture, Drawer *drawer, bool mipmaps) {
-    const VkImageLayout layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    skgpu::MutableTextureState state = skgpu::MutableTextureStates::MakeVulkan(layout, VK_QUEUE_FAMILY_IGNORED);
-    g_gpu->context->flush(drawer->surface.get(), GrFlushInfo(), &state);
-    /* On the backend's queue, after what it submitted in draw_begin and
-       before what it records next. */
-    bool submitted = g_gpu->context->submit(GrSyncCpu::kNo);
+    VkImageLayout layout;
+    bool submitted = flushDrawer(drawer, &layout);
     g_backend.draw_end(texture, (uint32_t)layout, mipmaps ? 1 : 0);
     return submitted || fail("Skia could not submit its drawing");
+}
+
+/* The surface of `target`, told where the backend left its image: made at
+   the first call. Everything the backend recorded is submitted by it. */
+Drawer *targetDrawer(void *target) {
+    Gpu *gpu = ::gpu();
+    if (!gpu) return nullptr;
+
+    kvskia_image image{};
+    if (!g_backend.target_begin(target, &image)) {
+        fail("no target to draw on, or one that is being drawn into");
+        return nullptr;
+    }
+    Drawer *drawer = static_cast<Drawer *>(g_backend.target_drawer(target));
+    if (!drawer) {
+        drawer = wrap(gpu, image);
+        if (!drawer) {
+            fail("Skia could not wrap the image of the target");
+            return nullptr;
+        }
+        g_backend.target_set_drawer(target, drawer, releaseDrawer);
+    }
+    GrBackendTextures::SetVkImageLayout(&drawer->target, (VkImageLayout)image.layout);
+    return drawer;
 }
 
 /* MARK: - Fonts */
@@ -583,6 +623,39 @@ int kvskia_encode_image(
     stream.copyTo(memory);
     *out = memory;
     return 1;
+}
+
+void *kvskia_surface_begin(void *target) {
+    Drawer *drawer = targetDrawer(target);
+    return drawer ? drawer->surface.get() : nullptr;
+}
+
+int kvskia_surface_end(void *target) {
+    /* Once more: what the backend recorded since the surface was handed
+       out is on the queue ahead of what was drawn on it, and Skia knows
+       the layout that left the image in. */
+    Drawer *drawer = targetDrawer(target);
+    if (!drawer) return 0;
+    VkImageLayout layout;
+    bool submitted = flushDrawer(drawer, &layout);
+    g_backend.target_end(target, (uint32_t)layout);
+    return submitted || fail("Skia could not submit its drawing") ? 1 : 0;
+}
+
+void kvskia_surface_fill(void *surface, const float color[4], const float rect[4]) {
+    if (!surface || !color) return;
+    SkCanvas *canvas = static_cast<SkSurface *>(surface)->getCanvas();
+    SkPaint paint;
+    paint.setColor4f(SkColor4f{color[0], color[1], color[2], color[3]});
+    paint.setBlendMode(SkBlendMode::kSrc);
+    int saved = canvas->save();
+    canvas->resetMatrix();
+    if (rect) {
+        canvas->drawRect(SkRect::MakeXYWH(rect[0], rect[1], rect[2], rect[3]), paint);
+    } else {
+        canvas->drawPaint(paint);
+    }
+    canvas->restoreToCount(saved);
 }
 
 void kvskia_free(void *memory) { free(memory); }

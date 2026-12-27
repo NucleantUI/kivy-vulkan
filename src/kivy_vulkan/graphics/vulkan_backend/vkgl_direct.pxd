@@ -2,7 +2,7 @@
 # Vulkan itself. Types only, so any extension may cimport this: the functions
 # come as the table vulkan_context.vulkan_direct_table() returns.
 
-from libc.stdint cimport uint32_t
+from libc.stdint cimport uint32_t, uint64_t, int32_t
 
 cdef extern from "kivy_vkgl_direct.h" nogil:
     ctypedef struct vkgl_program:
@@ -10,6 +10,14 @@ cdef extern from "kivy_vkgl_direct.h" nogil:
 
     ctypedef struct vkgl_target:
         pass
+
+    ctypedef struct vkgl_target_image:
+        uint64_t image
+        uint32_t format
+        uint32_t layout
+        uint32_t usage
+        int32_t width
+        int32_t height
 
     ctypedef struct vkgl_module:
         const uint32_t *words
@@ -129,3 +137,11 @@ cdef extern from "kivy_vkgl_direct.h" nogil:
             const char *text, size_t length, uint32_t **words,
             size_t *word_count)
         void (*release_words)(uint32_t *words)
+        int (*target_draw_begin)(
+            vkgl_target *target, vkgl_target_image *out) noexcept nogil
+        void (*target_draw_end)(
+            vkgl_target *target, uint32_t layout) noexcept nogil
+        void *(*target_drawer)(vkgl_target *target) noexcept nogil
+        void (*target_set_drawer)(
+            vkgl_target *target, void *drawer,
+            void (*release)(void *) noexcept nogil) noexcept nogil
