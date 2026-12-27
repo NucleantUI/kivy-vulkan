@@ -229,6 +229,12 @@ def extensions() -> list[Extension]:
             ['{}/graphics/vk_instructions.pyx'.format(PACKAGE)],
             include_dirs=kivy_headers + [vkgl_include],
         ),
+        # The clock's wait for the display. It has the types of Kivy's
+        # clock and links nothing.
+        Extension(
+            'kivy_vulkan.clock',
+            ['{}/clock.pyx'.format(PACKAGE)],
+        ),
         # The native window. It links nothing of Vulkan: the surface is
         # made by vulkan_context, from the address of what the window gives.
         Extension(

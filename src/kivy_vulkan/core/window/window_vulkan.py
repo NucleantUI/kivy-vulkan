@@ -100,27 +100,6 @@ SDLK_F15 = 1073741896
 SDLK_AC_BACK = 1073742106
 
 
-class _DisplayFrames:
-    # Clock.frame_source: the refreshes of the displays the native windows
-    # are on, whichever window it is.
-
-    @property
-    def active(self) -> bool:
-        return _native.frame_sync_active()
-
-    def wait_frame(self, timeout: float) -> tuple[float, float] | None:
-        return _native.wait_frame(timeout)
-
-    def interrupt(self) -> None:
-        _native.interrupt_frame_wait()
-
-    def fileno(self) -> int:
-        return _native.frame_fileno()
-
-    def take_frame(self) -> tuple[float, float] | None:
-        return _native.take_frame()
-
-
 class VulkanMotionEvent(MotionEvent):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -278,7 +257,7 @@ class WindowVulkan(WindowBase):
                 pos[0], pos[1], w, h, self.borderless, self.fullscreen,
                 resizable, state)
 
-            Clock.frame_source = _DisplayFrames()
+            Clock.frame_source = _native.DisplayFrames()
 
             self._update_density()
             self._update_dpi()

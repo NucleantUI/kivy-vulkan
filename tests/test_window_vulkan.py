@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from types import ModuleType
     from typing import Any, Literal
 
-    from kivy_vulkan.clock import ClockDisplay
+    from kivy_vulkan.clock import ClockDisplay, FrameSource
     from kivy_vulkan.core.window._window_vulkan import _WindowVulkanStorage
     from kivy_vulkan.core.window.window_vulkan import WindowVulkan
     from kivy.input.motionevent import MotionEvent
@@ -731,6 +731,35 @@ def display(native: WindowVulkan) -> Iterator[ModuleType]:
     _window_vulkan.wait_frame(0)
 
 
+class WatchedDisplay:
+    # The display of the windows, asked the way a frame source written in
+    # Python is: the clock calls these methods, which a test can watch. The
+    # display itself is asked without a call of Python.
+
+    def __init__(self, source: FrameSource) -> None:
+        self.source: FrameSource = source
+        self.frames: list[tuple[float, float] | None] = []
+        self.may_wait: bool = True
+
+    @property
+    def active(self) -> bool:
+        return self.source.active
+
+    def wait_frame(self, timeout: float) -> tuple[float, float] | None:
+        assert self.may_wait, 'the loop must not stay in it'
+        self.frames.append(self.source.wait_frame(timeout))
+        return self.frames[-1]
+
+    def take_frame(self) -> tuple[float, float] | None:
+        return self.source.take_frame()
+
+    def fileno(self) -> int:
+        return self.source.fileno()
+
+    def interrupt(self) -> None:
+        self.source.interrupt()
+
+
 def display_clock() -> ClockDisplay:
     # A clock of the default kind on the display of the windows, whichever
     # kind the application's own is (KIVY_CLOCK).
@@ -751,6 +780,9 @@ def test_native_display_clocks_the_window_shown_or_not(
     assert storage.frame_sync
     assert _window_vulkan.frame_sync_active()
     assert Clock.frame_source is not None and Clock.frame_source.active
+    # The clock asks this one without a call of Python.
+    from kivy_vulkan.clock import NativeFrameSource
+    assert isinstance(Clock.frame_source, NativeFrameSource)
 
     _window_vulkan.wait_frame(1)        # one that had come already
     frames = [_window_vulkan.wait_frame(1) for _ in range(4)]
@@ -774,16 +806,16 @@ def test_native_display_clocks_the_window_shown_or_not(
 
 def test_native_async_loop_is_clocked_by_the_display_too(
         native: WindowVulkan) -> None:
-    # An async loop cannot stay in wait_frame(): its other tasks have to
-    # run. The refreshes reach it through a file descriptor.
+    # An async loop cannot stay in the wait for a refresh: its other tasks
+    # have to run. The refreshes reach it through a file descriptor.
     import asyncio
+    from kivy.clock import Clock
     from kivy_vulkan.core.window import _window_vulkan
     storage = native._win
     assert storage.frame_sync
     rate = storage.get_refresh_rate()
     if not _window_vulkan.wait_frame(1):
         pytest.skip('the display refreshes nothing (it sleeps)')
-    clock = display_clock()
     turns = 0
 
     async def other() -> None:
@@ -792,7 +824,7 @@ def test_native_async_loop_is_clocked_by_the_display_too(
             await asyncio.sleep(.001)
             turns += 1
 
-    async def run() -> tuple[list[float], float]:
+    async def run(clock: ClockDisplay) -> tuple[list[float], float]:
         task = asyncio.ensure_future(other())
         await clock.async_idle()
         await clock.async_idle()
@@ -804,15 +836,19 @@ def test_native_async_loop_is_clocked_by_the_display_too(
         task.cancel()
         return dts, time.perf_counter() - start
 
-    with mock.patch.object(
-            _window_vulkan, 'wait_frame',
-            side_effect=AssertionError('the loop must not stay in it')):
-        dts, took = asyncio.run(run())
-    period = 1 / rate if rate else dts[0]
-    assert dts == [pytest.approx(period, rel=.2)] * 6
-    assert took == pytest.approx(6 * period, rel=.3)
-    # The other task ran all the while.
-    assert turns > 6
+    # The display itself, and then watched: no wait is asked of it.
+    watched = WatchedDisplay(Clock.frame_source)
+    watched.may_wait = False
+    for source in (Clock.frame_source, watched):
+        clock = display_clock()
+        clock.frame_source = source
+        turns = 0
+        dts, took = asyncio.run(run(clock))
+        period = 1 / rate if rate else dts[0]
+        assert dts == [pytest.approx(period, rel=.2)] * 6
+        assert took == pytest.approx(6 * period, rel=.3)
+        # The other task ran all the while.
+        assert turns > 6
 
 
 def test_native_refreshes_through_a_file_descriptor(
@@ -936,24 +972,15 @@ def test_native_clock_is_ticked_by_the_display(
     assert source is not None and source.active
     clock = display_clock()
     clock._max_fps = 0.
+    watched = clock.frame_source = WatchedDisplay(source)
 
-    frames = []
-    wait_frame = source.wait_frame
-
-    def recording(timeout: float) -> tuple[float, float] | None:
-        frames.append(wait_frame(timeout))
-        return frames[-1]
-
-    source.wait_frame = recording
-    try:
-        storage.test_event('frame', 1 / 60, .02)
-        clock.idle()
-        storage.test_event('frame', 1 / 60, .02)
-        start = time.perf_counter()
-        clock.idle()
-        waited = time.perf_counter() - start
-    finally:
-        del source.wait_frame
+    storage.test_event('frame', 1 / 60, .02)
+    clock.idle()
+    storage.test_event('frame', 1 / 60, .02)
+    start = time.perf_counter()
+    clock.idle()
+    waited = time.perf_counter() - start
+    frames = watched.frames
     assert len(frames) == 2 and None not in frames
     assert .01 < waited < 1
     # The time between the two frames on the display, not our own.

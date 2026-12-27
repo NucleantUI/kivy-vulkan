@@ -19,8 +19,8 @@ What :meth:`_WindowVulkanStorage.poll` returns is described in
 :mod:`~kivy_vulkan.core.window.window_vulkan`.
 '''
 
-__all__ = ('_WindowVulkanStorage', 'frame_sync_active', 'wait_frame',
-           'interrupt_frame_wait', 'frame_fileno', 'take_frame',
+__all__ = ('_WindowVulkanStorage', 'DisplayFrames', 'frame_sync_active',
+           'wait_frame', 'interrupt_frame_wait', 'frame_fileno', 'take_frame',
            'clipboard_has_text',
            'clipboard_get_text', 'clipboard_set_text',
            'clipboard_use_private')
@@ -29,12 +29,23 @@ from typing import Literal, Protocol
 
 from kivy.core.window import Keyboard
 
+from kivy_vulkan.clock import NativeFrameSource
+
 _EventValue = int | float | str | bytes | None
 _Event = tuple[str, *tuple[_EventValue, ...]]
 
 
 class _EventFilter(Protocol):
     def __call__(self, action: str, *largs: int) -> object: ...
+
+
+class DisplayFrames(NativeFrameSource):
+    '''The refreshes of the displays the native windows are on, whichever
+    window it is, as the clock's
+    :attr:`~kivy_vulkan.clock.DisplayClockBehavior.frame_source`. The
+    window sets it. It is the five functions below, called from the clock
+    without Python.
+    '''
 
 
 def frame_sync_active() -> bool:
@@ -54,8 +65,7 @@ def wait_frame(timeout: float) -> tuple[float, float] | None:
     from one refresh to the next. ``None`` when no refresh came within
     `timeout` seconds (the display sleeps), or no window follows a display.
 
-    It is what :attr:`kivy_vulkan.clock.DisplayClockBehavior.frame_source`
-    waits on.
+    It is what :class:`DisplayFrames` waits in.
     A refresh that comes while the system holds the event loop (a window
     being dragged to a new size) is given to the window's event filter as
     ``'displayframe'`` instead, and to the call made from there.

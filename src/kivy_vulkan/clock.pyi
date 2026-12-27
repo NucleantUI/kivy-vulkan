@@ -20,12 +20,17 @@ loop.
 
 ``maxfps`` below the display's rate lets refreshes go by; above it, it does
 nothing.
+
+The wait and the start of a frame are compiled (Cython), and a display that
+is a :class:`NativeFrameSource` is asked without a call of Python: the wait
+itself runs without the GIL, and a refresh is two C doubles. ``clock.pxd``
+has what a Cython module needs to be such a source.
 '''
 
 __all__ = (
-    'FrameSource', 'DisplayClockBehavior', 'DisplayClockInterruptBehavior',
-    'DisplayClockInterruptFreeBehavior', 'ClockDisplay',
-    'ClockDisplayInterrupt', 'ClockDisplayFreeInterruptAll',
+    'FrameSource', 'NativeFrameSource', 'DisplayClockBehavior',
+    'DisplayClockInterruptBehavior', 'DisplayClockInterruptFreeBehavior',
+    'ClockDisplay', 'ClockDisplayInterrupt', 'ClockDisplayFreeInterruptAll',
     'ClockDisplayFreeInterruptOnly', 'DISPLAY_CLOCKS', 'pace_by_display',
     'install')
 
@@ -70,6 +75,32 @@ class FrameSource(Protocol):
         '''
 
 
+class NativeFrameSource:
+    '''A :class:`FrameSource` written in Cython, which the clock asks
+    without a call of Python.
+
+    To write one: ``from kivy_vulkan.clock cimport Frame,
+    NativeFrameSource``, subclass it and override its five ``cdef``
+    methods, which ``clock.pxd`` declares: ``is_active``, ``wait``,
+    ``take``, ``descriptor`` and ``wake``. ``wait`` and ``take`` fill the
+    ``Frame`` they are handed and return whether they did.
+
+    The methods of :class:`FrameSource` are made of those five, so it is
+    one to Python too.
+    '''
+
+    @property
+    def active(self) -> bool: ...
+
+    def wait_frame(self, timeout: float) -> Frame | None: ...
+
+    def take_frame(self) -> Frame | None: ...
+
+    def fileno(self) -> int: ...
+
+    def interrupt(self) -> None: ...
+
+
 class DisplayClockBehavior:
     '''Put in front of a clock of Kivy's, it has that clock wait for the
     display where Kivy's sleeps (``idle()`` and ``async_idle()``).
@@ -77,13 +108,21 @@ class DisplayClockBehavior:
     The four clocks of this module are made of it and its two subclasses.
     '''
 
-    frame_source: FrameSource | None
-    '''The display that paces the clock. ``None`` until a window is made.'''
+    @property
+    def frame_source(self) -> FrameSource | None:
+        '''The display that paces the clock: a :class:`NativeFrameSource`,
+        or any object that has what :class:`FrameSource` names. ``None``
+        until a window is made.'''
+
+    @frame_source.setter
+    def frame_source(self, source: FrameSource | None) -> None: ...
 
     FRAME_SOURCE_TIMEOUT: float
     '''The seconds a frame waits for a refresh at most. A display that
     sleeps refreshes nothing: the clock still ticks, this often.
     '''
+
+    def __init__(self, **kwargs: object) -> None: ...
 
     def idle(self) -> float: ...
 
@@ -96,10 +135,6 @@ class DisplayClockInterruptBehavior(DisplayClockBehavior):
     '''
 
     def on_schedule(self, event: ClockEvent) -> None: ...
-
-    def idle(self) -> float: ...
-
-    async def async_idle(self) -> float: ...
 
 
 class DisplayClockInterruptFreeBehavior(DisplayClockInterruptBehavior):

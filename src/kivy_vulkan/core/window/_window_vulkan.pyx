@@ -1,5 +1,5 @@
-__all__ = ('_WindowVulkanStorage', 'frame_sync_active', 'wait_frame',
-           'interrupt_frame_wait', 'frame_fileno', 'take_frame',
+__all__ = ('_WindowVulkanStorage', 'DisplayFrames', 'frame_sync_active',
+           'wait_frame', 'interrupt_frame_wait', 'frame_fileno', 'take_frame',
            'clipboard_has_text',
            'clipboard_get_text', 'clipboard_set_text',
            'clipboard_use_private')
@@ -7,6 +7,8 @@ __all__ = ('_WindowVulkanStorage', 'frame_sync_active', 'wait_frame',
 from collections import deque
 from libc.stdint cimport int32_t, int64_t, uintptr_t
 from libc.string cimport memset
+
+from kivy_vulkan.clock cimport Frame, NativeFrameSource
 
 from kivy.config import Config
 from kivy_vulkan.graphics.vulkan_backend.vulkan_context import VulkanSurface
@@ -292,25 +294,64 @@ cdef void _on_live_resize(kvw_window *window, int width, int height,
             storage._pending_error = error
 
 
-# A refresh that came while the system held the event loop: wait_frame()
-# gives it to the frame drawn from the callback.
-cdef object _nested_frame = None
+# A refresh that came while the system held the event loop: the wait gives
+# it to the frame drawn from the callback.
+cdef kvw_frame _nested_frame
+cdef bint _has_nested_frame = False
+
+
+cdef bint _frame_sync_active() noexcept:
+    return kvw_frame_sync_active() != 0 or _has_nested_frame
+
+
+cdef bint _wait_frame(double timeout, kvw_frame *frame) noexcept:
+    global _has_nested_frame
+    cdef int got
+    if _has_nested_frame:
+        _has_nested_frame = False
+        frame[0] = _nested_frame
+        return True
+    with nogil:
+        got = kvw_wait_frame(timeout, frame)
+    return got != 0
+
+
+cdef class DisplayFrames(NativeFrameSource):
+
+    cdef bint is_active(self) except -1:
+        return _frame_sync_active()
+
+    cdef bint wait(self, double timeout, Frame *frame) except -1:
+        cdef kvw_frame native
+        if not _wait_frame(timeout, &native):
+            return False
+        frame.timestamp = native.timestamp
+        frame.period = native.period
+        return True
+
+    cdef bint take(self, Frame *frame) except -1:
+        cdef kvw_frame native
+        if not kvw_take_frame(&native):
+            return False
+        frame.timestamp = native.timestamp
+        frame.period = native.period
+        return True
+
+    cdef int descriptor(self) except? -1:
+        return kvw_frame_fd()
+
+    cdef int wake(self) except -1:
+        kvw_interrupt_frame_wait()
+        return 0
 
 
 def frame_sync_active():
-    return bool(kvw_frame_sync_active()) or _nested_frame is not None
+    return _frame_sync_active()
 
 
 def wait_frame(double timeout):
-    global _nested_frame
     cdef kvw_frame frame
-    cdef int got
-    if _nested_frame is not None:
-        nested, _nested_frame = _nested_frame, None
-        return nested
-    with nogil:
-        got = kvw_wait_frame(timeout, &frame)
-    if not got:
+    if not _wait_frame(timeout, &frame):
         return None
     return frame.timestamp, frame.period
 
@@ -333,9 +374,10 @@ def take_frame():
 cdef void _on_nested_frame(kvw_window *window, const kvw_frame *frame,
                            void *userdata) noexcept with gil:
     # Called from inside kvw_pump() while the system holds the event loop.
-    global _nested_frame
+    global _nested_frame, _has_nested_frame
     cdef _WindowVulkanStorage storage = <_WindowVulkanStorage>userdata
-    _nested_frame = (frame.timestamp, frame.period)
+    _nested_frame = frame[0]
+    _has_nested_frame = True
     try:
         if storage._event_filter is not None:
             storage._event_filter('displayframe')
@@ -343,7 +385,7 @@ cdef void _on_nested_frame(kvw_window *window, const kvw_frame *frame,
         if storage._pending_error is None:
             storage._pending_error = error
     finally:
-        _nested_frame = None
+        _has_nested_frame = False
 
 
 cdef class _WindowVulkanStorage:
