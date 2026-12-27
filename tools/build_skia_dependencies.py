@@ -6,21 +6,37 @@
 # ``$KIVY_DEPS_ROOT/dist`` with what kivy-vulkan's Skia is built against:
 #
 # ``dist/<lib>/libskia.a``
-#     Skia and the libraries it brings (FreeType, libpng, libjpeg-turbo,
-#     libwebp, zlib, wuffs), in one static library.
+#     Skia and the libraries it brings (FreeType, HarfBuzz, expat, libpng,
+#     libjpeg-turbo, libwebp, zlib, wuffs), in one static library.
+# ``dist/<lib>/libsvg.a``, ``libskparagraph.a``, ``libskshaper.a``,
+# ``libskunicode_icu.a``, ``libskunicode_core.a``, ``libskresources.a``
+#     Skia's modules (``MODULES``), each a library of its own. kivy-vulkan
+#     links none of them.
 # ``dist/<lib>/libskia.defines``
 #     the defines it was built with, one a line. What includes Skia's
 #     headers has to be compiled with the same: its classes are laid out by
 #     them. ``setup.py`` reads this file.
 # ``dist/include/skia``
-#     its headers, laid out as in Skia's own tree (``include/core/...``).
+#     its headers and the modules', laid out as in Skia's own tree
+#     (``include/core/...``, ``modules/svg/include/...``).
+# ``dist/Skia.xcframework`` (Apple)
+#     the same libraries and headers, in the folders skia-python looks for
+#     a Skia that is already built.
 #
 # One script for every platform; what differs between them is in the
 # ``PLATFORMS`` table below and nowhere else.
 #
 # What is built: Ganesh on Vulkan and no other GPU backend; FreeType, and
 # the system's fonts on Apple; the png, jpeg, webp, gif, bmp, ico and wbmp
-# decoders; the png, jpeg and webp encoders. No text shaping, SVG or PDF.
+# decoders; the png, jpeg and webp encoders; text shaping and paragraphs
+# (HarfBuzz, ICU), SVG and PDF.
+#
+# kivy-vulkan itself draws text and images with the first library alone.
+# The rest is there for skia-python: it draws on a surface of this Skia
+# (``kivy_vulkan.graphics.skia_instructions``), so it has to be built
+# against this very build, and it binds all of Skia. It is pointed here
+# with the variables this script prints when it is done, and built as it
+# is.
 #
 # Sources and build trees are under ``$KIVY_DEPS_ROOT/build/skia``. Only the
 # third-party sources this configuration compiles are fetched
@@ -72,7 +88,10 @@ SKIA: tuple[str, str] = (
 
 #: The paths of Skia's ``DEPS`` this configuration compiles.
 SKIA_DEPS: tuple[str, ...] = (
+    'third_party/externals/expat',
     'third_party/externals/freetype',
+    'third_party/externals/harfbuzz',
+    'third_party/externals/icu',
     'third_party/externals/libjpeg-turbo',
     'third_party/externals/libpng',
     'third_party/externals/libwebp',
@@ -117,12 +136,19 @@ GN_ARGS: tuple[str, ...] = (
     'skia_use_system_libwebp=false',
     'skia_use_wuffs=true',
 
-    # Not built: shaping, SVG, PDF, raw photos, tracing and Skia's tools.
-    'skia_use_harfbuzz=false',
-    'skia_use_icu=false',
-    'skia_enable_svg=false',
-    'skia_use_expat=false',
-    'skia_enable_pdf=false',
+    # Text shaping and paragraphs, SVG and PDF: what skia-python binds
+    # beside the library itself. With HarfBuzz and ICU there, the shaper,
+    # the paragraph and the unicode modules are built too.
+    'skia_use_harfbuzz=true',
+    'skia_use_system_harfbuzz=false',
+    'skia_use_icu=true',
+    'skia_use_system_icu=false',
+    'skia_enable_svg=true',
+    'skia_use_expat=true',
+    'skia_use_system_expat=false',
+    'skia_enable_pdf=true',
+
+    # Not built: animations, raw photos, tracing and Skia's tools.
     'skia_enable_skottie=false',
     'skia_use_piex=false',
     'skia_use_dng_sdk=false',
@@ -139,8 +165,29 @@ RTTI = 'extra_cflags_cc=["-frtti"]'
 #: A define of the library's own build, not for what uses it.
 PRIVATE_DEFINES: tuple[str, ...] = ('SKIA_IMPLEMENTATION=1',)
 
+#: Skia's modules that are built beside the library, each into a library
+#: of its own: the name of its target -> where its headers are in Skia's
+#: tree ('' for one that has none of its own).
+MODULES: dict[str, str] = {
+    'svg': 'modules/svg/include',
+    'skparagraph': 'modules/skparagraph/include',
+    'skshaper': 'modules/skshaper/include',
+    'skunicode_icu': 'modules/skunicode/include',
+    'skunicode_core': '',
+    'skresources': 'modules/skresources/include',
+}
+
 #: Where the headers are in Skia's tree. ``include`` reaches into skcms.
-HEADER_DIRECTORIES: tuple[str, ...] = ('include', 'modules/skcms')
+HEADER_DIRECTORIES: tuple[str, ...] = ('include', 'modules/skcms') + tuple(
+    directory for directory in MODULES.values() if directory)
+
+#: A line of Skia's ``BUILD.gn`` that is taken out before the build. With
+#: this define a path cannot be changed once it is made, and is laid out
+#: differently. Skia sets it for its own build files only ("our clients
+#: don't use our GN files directly"); what is compiled against this build
+#: and edits a path, as skia-python does, needs it gone. skia-python's own
+#: build of Skia takes it out the same way.
+REMOVED_BUILD_LINES: tuple[str, ...] = ('"SK_HIDE_PATH_EDIT_METHODS",',)
 
 
 @dataclass(frozen=True)
@@ -160,6 +207,16 @@ class Platform:
     #: platform. ``{arch}`` is replaced.
     lib_dir: str = 'lib'
     library: str = 'libskia.a'
+    #: The library of a module; ``{}`` is the module's name.
+    module_library: str = 'lib{}.a'
+    #: The folder of ``dist`` skia-python is pointed at, laid out as the
+    #: slice of an xcframework it looks into; ``{archs}`` is replaced by
+    #: the architectures, as Xcode joins them. Empty: the platform has
+    #: none.
+    framework_slice: str = ''
+    #: The variables skia-python's build reads, to print when the build is
+    #: done. ``{dist}`` and ``{source}`` are replaced.
+    skia_python: tuple[str, ...] = ()
     notes: str = ''
 
 
@@ -171,6 +228,10 @@ PLATFORMS: dict[str, Platform] = {
         joined='universal',
         hosts=('macos',),
         gn_args=(RTTI,),
+        framework_slice='Skia.xcframework/macos-{archs}',
+        skia_python=(
+            'SKIA_XCFRAMEWORK={dist}/Skia.xcframework',
+            'SKIA_SOURCE={source}'),
         notes='Runs on macOS 11 and later: Skia sets that itself.'),
     'linux': Platform(
         target_os='linux',
@@ -188,6 +249,7 @@ PLATFORMS: dict[str, Platform] = {
         cpus={'x86_64': 'x64'},
         hosts=('windows',),
         library='skia.lib',
+        module_library='{}.lib',
         gn_args=(
             # The DLL C runtime, as Python's extensions use; RTTI and
             # exceptions as MSVC spells them.
@@ -231,9 +293,22 @@ class Job:
         return self.dist / self.platform.lib_dir.format(arch=self.arch)
 
 
+def remove_build_lines(source: Path) -> None:
+    # Takes REMOVED_BUILD_LINES out of Skia's BUILD.gn; nothing when they
+    # are out already.
+    build_file = source / 'BUILD.gn'
+    lines = build_file.read_text().split('\n')
+    kept = [line for line in lines
+            if line.strip() not in REMOVED_BUILD_LINES]
+    if len(kept) != len(lines):
+        build_file.write_text('\n'.join(kept))
+        log('BUILD.gn: took out {}'.format(', '.join(REMOVED_BUILD_LINES)))
+
+
 def fetch(source: Path, log_path: Path) -> Path:
     url, ref = SKIA
     common.fetch_source(url, ref, source, log_path)
+    remove_build_lines(source)
     pinned = common.read_deps(source / 'DEPS')
     for path in SKIA_DEPS:
         if path not in pinned:
@@ -274,24 +349,33 @@ def read_defines(gn: Path, source: Path, tree: Path) -> list[str]:
             if line.strip() and line.strip() not in PRIVATE_DEFINES]
 
 
+def library_names(platform: Platform) -> list[str]:
+    # The files a build makes: Skia's library, then the modules'.
+    return [platform.library] + [
+        platform.module_library.format(module) for module in MODULES]
+
+
 def build_one(
         job: Job, gn: Path, source: Path, cpu: str,
-        log_path: Path) -> tuple[Path, list[str], Path]:
-    # Returns (the library, its defines, the build tree) of one architecture.
+        log_path: Path) -> tuple[list[str], Path]:
+    # Returns (the defines, the build tree) of one architecture. The tree
+    # holds the libraries of library_names().
     tree = source / 'out' / '{}-{}'.format(job.platform_name, cpu)
     log('building Skia for {} {} ({})'.format(job.platform_name, cpu, tree))
     common.run(
         [gn, 'gen', tree, '--args=' + ' '.join(gn_arguments(job, cpu))],
         source, log_path)
-    command = ['ninja', '-C', tree, 'skia']
+    # By the files they make: a module's name alone can be more than one
+    # target.
+    command = ['ninja', '-C', tree, *library_names(job.platform)]
     if job.jobs:
         command += ['-j', str(job.jobs)]
     common.run(command, source, log_path)
 
-    library = tree / job.platform.library
-    if not library.exists():
-        raise DependencyError('the build left no {}'.format(library))
-    return library, read_defines(gn, source, tree), tree
+    for name in library_names(job.platform):
+        if not (tree / name).exists():
+            raise DependencyError('the build left no {}'.format(tree / name))
+    return read_defines(gn, source, tree), tree
 
 
 def install_headers(job: Job, source: Path) -> None:
@@ -310,6 +394,30 @@ def install_headers(job: Job, source: Path) -> None:
     job.copied.append(root)
 
 
+def install_framework_slice(job: Job) -> None:
+    # What skia-python reads of an xcframework: a folder named after the
+    # platform and its architectures, with ``Headers`` and the libraries
+    # in it. Links to what is in dist already, not a second copy.
+    if not job.platform.framework_slice:
+        return
+    # As Xcode names a slice: the architectures in order, joined by '_'.
+    archs = '_'.join(sorted(job.cpus))
+    slice_dir = job.dist / job.platform.framework_slice.format(archs=archs)
+    if slice_dir.parent.exists():
+        shutil.rmtree(slice_dir.parent)
+    slice_dir.mkdir(parents=True)
+
+    def link(name: str, target: Path) -> None:
+        (slice_dir / name).symlink_to(
+            os.path.relpath(target, slice_dir),
+            target_is_directory=target.is_dir())
+
+    link('Headers', job.dist / 'include' / 'skia')
+    for name in library_names(job.platform):
+        link(name, job.lib_dir / name)
+    job.copied.append(slice_dir.parent)
+
+
 def build(job: Job) -> None:
     if host_platform() not in job.platform.hosts:
         raise DependencyError(
@@ -324,27 +432,30 @@ def build(job: Job) -> None:
     gn = fetch(source, log_path)
     built = [build_one(job, gn, source, cpu, log_path) for cpu in job.cpus]
 
-    target = job.lib_dir / job.platform.library
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if len(built) == 1:
-        common.copy_file(built[0][0], target)
-    else:
-        common.run(
-            ['lipo', '-create', *[library for library, _, _ in built],
-             '-output', target], root, log_path)
-    job.copied.append(target)
+    job.lib_dir.mkdir(parents=True, exist_ok=True)
+    for name in library_names(job.platform):
+        target = job.lib_dir / name
+        if len(built) == 1:
+            common.copy_file(built[0][1] / name, target)
+        else:
+            common.run(
+                ['lipo', '-create', *[tree / name for _, tree in built],
+                 '-output', target], root, log_path)
+        job.copied.append(target)
 
     # Joined architectures: what holds for all of them. They differ only in
     # defines about the processor, which no header reads.
-    defines = [define for define in built[0][1]
-               if all(define in other for _, other, _ in built)]
-    defines_path = target.with_suffix('.defines')
+    defines = [define for define in built[0][0]
+               if all(define in other for other, _ in built)]
+    defines_path = (job.lib_dir / job.platform.library).with_suffix(
+        '.defines')
     defines_path.write_text('\n'.join(defines) + '\n')
     job.copied.append(defines_path)
 
     install_headers(job, source)
+    install_framework_slice(job)
     if job.clean:
-        for _, _, tree in built:
+        for _, tree in built:
             shutil.rmtree(tree)
 
 
@@ -359,7 +470,8 @@ def print_platforms() -> None:
         if platform.joined:
             archs.insert(0, platform.joined)
         print('{} ({})'.format(name, ', '.join(archs)))
-        print('    dist/{}/{}'.format(platform.lib_dir, platform.library))
+        for library in library_names(platform):
+            print('    dist/{}/{}'.format(platform.lib_dir, library))
         if platform.notes:
             print('    ' + platform.notes)
     print('third-party sources fetched into it:')
@@ -464,6 +576,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     log('done, in {}. Next: uv sync'.format(deps_root))
     if platform.notes:
         log(platform.notes)
+    if platform.skia_python:
+        log('skia-python is built against this Skia with:')
+        for variable in platform.skia_python:
+            log('  ' + variable.format(
+                dist=deps_root / 'dist',
+                source=deps_root / 'build' / 'skia' / 'src'))
     return 0
 
 

@@ -65,6 +65,9 @@ cache-keys = [
     { file = "src/kivy_vulkan/core/window/_window_vulkan_implem.h" },
     { file = "src/kivy_vulkan/core/window/_window_vulkan_*.m" },
     { env = "KIVY_DEPS_ROOT" },
+    # Another build of Skia: tools/build_skia_dependencies.py writes this
+    # file last.
+    { file = "kivy-dependencies/dist/lib/libskia.defines" },
     # Another build of Kivy: its declarations are what these are built on.
     { file = "wheelhouse/*.whl" },
 ]
