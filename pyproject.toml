@@ -1,0 +1,82 @@
+[project]
+name = "kivy-vulkan"
+version = "0.1.0"
+description = "Vulkan provider for Kivy apps: the window, Kivy's OpenGL calls on Vulkan, text and images by Skia, SPIR-V shaders"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.13"
+# A Kivy that has kivy.core.register_external_provider: tools/build_kivy.py
+# builds it into ./wheelhouse.
+dependencies = ["kivy>=2.3.2,<2.4"]
+
+# The extensions are compiled against Kivy's Cython declarations and headers.
+[build-system]
+requires = [
+    "setuptools>=77",
+    "Cython>=3.1,<3.4",
+    "kivy>=2.3.2,<2.4",
+]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+# vkgl is C++ and no package.
+namespaces = false
+
+# The stubs hold the documentation; the .pxd files, and the headers they
+# name, are what another extension cimports. The sources of the extensions
+# stay out of a wheel.
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.package-data]
+kivy_vulkan = ["**/*.pyi", "**/*.pxd", "vkgl/include/*.h"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+# Kivy comes from ./wheelhouse and from nowhere else: PyPI has a Kivy of the
+# same version, without what kivy-vulkan registers itself with.
+# `uv run tools/build_kivy.py` builds it there.
+[[tool.uv.index]]
+name = "wheelhouse"
+url = "./wheelhouse"
+format = "flat"
+explicit = true
+
+[tool.uv.sources]
+kivy = { index = "wheelhouse" }
+
+# What `uv sync` and `uv run` compile the extensions again for: the files
+# written by hand. What the build writes beside them is left out, or every
+# build would ask for the next one.
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "setup.py" },
+    { file = "src/**/*.pyx" },
+    { file = "src/**/*.pxd" },
+    { file = "src/kivy_vulkan/vkgl/include/*.h" },
+    { file = "src/kivy_vulkan/vkgl/src/vkgl_*.cpp" },
+    { file = "src/kivy_vulkan/vkgl/src/vkgl_[!g]*.h" },
+    { file = "src/kivy_vulkan/vkgl/generate_gl_protos.py" },
+    { file = "src/kivy_vulkan/skia/skia_implem.*" },
+    { file = "src/kivy_vulkan/core/window/_window_vulkan_implem.h" },
+    { file = "src/kivy_vulkan/core/window/_window_vulkan_*.m" },
+    { env = "KIVY_DEPS_ROOT" },
+    # Another build of Skia: tools/build_skia_dependencies.py writes this
+    # file last.
+    { file = "kivy-dependencies/dist/lib/libskia.defines" },
+    # Another build of Kivy: its declarations are what these are built on.
+    { file = "wheelhouse/*.whl" },
+]
+
+# setup.py builds for macOS 11 and newer, whatever starts the build.
+# delocate, which cibuildwheel runs on the wheel afterwards, takes the oldest
+# macOS from this variable, and cibuildwheel sets an older one by itself.
+[tool.cibuildwheel.macos]
+environment = { MACOSX_DEPLOYMENT_TARGET = "11.0" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
